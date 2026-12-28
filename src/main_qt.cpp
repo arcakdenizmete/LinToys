@@ -1,6 +1,8 @@
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QEasingCurve>
+#include <QElapsedTimer>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
@@ -9,9 +11,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPropertyAnimation>
 #include <QPushButton>
+#include <QRandomGenerator>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSlider>
@@ -154,7 +158,7 @@ class LinToysQtWindow : public QWidget {
     QLabel *toast_;
     QTimer *toastTimer_;
     QPropertyAnimation *anim_;
-    QPushButton *navBtns_[6];
+    QPushButton *navBtns_[9];
 
     QLabel *scoreLbl_;
     QLabel *cpuVal_, *cpuSub_, *ramVal_, *ramSub_, *diskVal_, *diskSub_, *netVal_, *netSub_;
@@ -208,8 +212,11 @@ public:
         sLay->setContentsMargins(10, 14, 10, 14);
         sLay->setSpacing(6);
 
-        const char *navNames[6] = {"⌂  Home", "⊞  Apps", "⚙  Services", "⚡  Boost", "♥  Health", "✦  Tweaks"};
-        for (int i = 0; i < 6; i++) {
+        const char *navNames[9] = {
+            "⌂  Home", "⊞  Apps", "⚙  Services", "⚡  Boost", "♥  Health", "✦  Tweaks",
+            "✎  Editor", "♫  Media & YT", "★  Games"
+        };
+        for (int i = 0; i < 9; i++) {
             navBtns_[i] = new QPushButton(navNames[i]);
             navBtns_[i]->setObjectName("NavBtn");
             navBtns_[i]->setCursor(Qt::PointingHandCursor);
@@ -232,6 +239,9 @@ public:
         stack_->addWidget(buildBoost());
         stack_->addWidget(buildHealth());
         stack_->addWidget(buildTweaks());
+        stack_->addWidget(buildEditor());
+        stack_->addWidget(buildMedia());
+        stack_->addWidget(buildGames());
         right->addWidget(stack_, 1);
 
         toast_ = new QLabel();
@@ -296,7 +306,7 @@ private:
 
     void selectTab(int idx) {
         stack_->setCurrentIndex(idx);
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 9; i++) {
             navBtns_[i]->setProperty("active", i == idx ? "true" : "false");
             navBtns_[i]->style()->unpolish(navBtns_[i]);
             navBtns_[i]->style()->polish(navBtns_[i]);
@@ -673,6 +683,180 @@ private:
         auto *fv = new QLabel(fw); fv->setObjectName("CardSub");
         fl->addWidget(ft); fl->addWidget(fv);
         lay->addWidget(fwCard);
+        lay->addStretch();
+        scroll->setWidget(p);
+        return scroll;
+    }
+
+    QWidget *buildEditor() {
+        auto *p = new QWidget();
+        auto *lay = new QVBoxLayout(p);
+        lay->setContentsMargins(18, 16, 18, 16);
+        lay->addWidget(makeHeader("File Editor", "Open, edit, and save any text or config file"));
+        auto *bar = new QHBoxLayout();
+        auto *pathEd = new QLineEdit("/tmp/lintoys_note.txt");
+        auto *textEd = new QPlainTextEdit();
+        textEd->setStyleSheet("background:#151822; border:1px solid rgba(255,255,255,0.1); border-radius:10px; font-family:monospace;");
+        auto *openB = new QPushButton("Open"); openB->setObjectName("SecondaryBtn");
+        auto *saveB = new QPushButton("Save"); saveB->setObjectName("PrimaryBtn");
+        connect(openB, &QPushButton::clicked, this, [this, pathEd, textEd]() {
+            char msg[160];
+            char *txt = sysinfo_read_file(pathEd->text().toUtf8().constData(), msg, sizeof(msg));
+            if (txt) { textEd->setPlainText(QString::fromUtf8(txt)); std::free(txt); }
+            notify(msg);
+        });
+        connect(saveB, &QPushButton::clicked, this, [this, pathEd, textEd]() {
+            char msg[160];
+            QByteArray bytes = textEd->toPlainText().toUtf8();
+            sysinfo_write_file(pathEd->text().toUtf8().constData(), bytes.constData(), msg, sizeof(msg));
+            notify(msg);
+        });
+        bar->addWidget(pathEd, 1); bar->addWidget(openB); bar->addWidget(saveB);
+        lay->addLayout(bar);
+        lay->addWidget(textEd, 1);
+        return p;
+    }
+
+    QWidget *buildMedia() {
+        auto *p = new QWidget();
+        auto *lay = new QVBoxLayout(p);
+        lay->setContentsMargins(18, 16, 18, 16);
+        lay->addWidget(makeHeader("Media & YouTube", "Master volume control & YouTube client emulator (Video / Audio-only)"));
+
+        auto *vc = new QFrame(); vc->setObjectName("Card");
+        auto *vl = new QVBoxLayout(vc);
+        int curV = sysinfo_get_volume();
+        auto *vlbl = new QLabel(QString("Master Volume: %1%").arg(curV)); vlbl->setObjectName("CardTitle");
+        auto *vsl = new QSlider(Qt::Horizontal); vsl->setRange(0, 100); vsl->setValue(curV);
+        auto syncV = [vlbl, vsl](int v) { vlbl->setText(QString("Master Volume: %1%").arg(v)); vsl->setValue(v); };
+        auto *vrow = new QHBoxLayout();
+        auto *bDn = new QPushButton("Vol -10%"); bDn->setObjectName("SecondaryBtn");
+        auto *bUp = new QPushButton("Vol +10%"); bUp->setObjectName("SecondaryBtn");
+        auto *bMt = new QPushButton("Mute / Unmute"); bMt->setObjectName("DangerBtn");
+        auto *bAp = new QPushButton("Set Slider"); bAp->setObjectName("PrimaryBtn");
+        connect(bDn, &QPushButton::clicked, this, [this, syncV]() { char m[128]; sysinfo_adjust_volume(-10, m, sizeof(m)); syncV(sysinfo_get_volume()); notify(m); });
+        connect(bUp, &QPushButton::clicked, this, [this, syncV]() { char m[128]; sysinfo_adjust_volume(10, m, sizeof(m)); syncV(sysinfo_get_volume()); notify(m); });
+        connect(bMt, &QPushButton::clicked, this, [this]() { char m[128]; sysinfo_toggle_mute(m, sizeof(m)); notify(m); });
+        connect(bAp, &QPushButton::clicked, this, [this, vsl, syncV]() { char m[128]; sysinfo_set_volume(vsl->value(), m, sizeof(m)); syncV(vsl->value()); notify(m); });
+        vrow->addWidget(bDn); vrow->addWidget(bUp); vrow->addWidget(bMt); vrow->addWidget(bAp); vrow->addStretch();
+        vl->addWidget(vlbl); vl->addWidget(vsl); vl->addLayout(vrow);
+        lay->addWidget(vc);
+
+        auto *yc = new QFrame(); yc->setObjectName("Card");
+        auto *yl = new QVBoxLayout(yc);
+        auto *yt = new QLabel("YouTube Client Emulator (InnerTube android / ios / web)"); yt->setObjectName("CardTitle");
+        auto *yr1 = new QHBoxLayout();
+        auto *yUrl = new QLineEdit(); yUrl->setPlaceholderText("Paste YouTube URL or Video ID...");
+        auto *yCli = new QComboBox(); yCli->addItems({"android", "ios", "web"});
+        yr1->addWidget(yUrl, 1); yr1->addWidget(yCli);
+        auto *yr2 = new QHBoxLayout();
+        auto *bVid = new QPushButton("▶ Watch Video"); bVid->setObjectName("PrimaryBtn");
+        auto *bAud = new QPushButton("♫ Play Audio Only"); bAud->setObjectName("SecondaryBtn");
+        auto *bStp = new QPushButton("■ Stop"); bStp->setObjectName("DangerBtn");
+        connect(bVid, &QPushButton::clicked, this, [this, yUrl, yCli]() { char m[160]; sysinfo_youtube_play(yUrl->text().toUtf8().constData(), yCli->currentText().toUtf8().constData(), false, m, sizeof(m)); notify(m); });
+        connect(bAud, &QPushButton::clicked, this, [this, yUrl, yCli]() { char m[160]; sysinfo_youtube_play(yUrl->text().toUtf8().constData(), yCli->currentText().toUtf8().constData(), true, m, sizeof(m)); notify(m); });
+        connect(bStp, &QPushButton::clicked, this, [this]() { char m[128]; sysinfo_youtube_stop(m, sizeof(m)); notify(m); });
+        yr2->addWidget(bVid); yr2->addWidget(bAud); yr2->addWidget(bStp); yr2->addStretch();
+        yl->addWidget(yt); yl->addLayout(yr1); yl->addLayout(yr2);
+        lay->addWidget(yc);
+        lay->addStretch();
+        return p;
+    }
+
+    QWidget *buildGames() {
+        auto *scroll = new QScrollArea(); scroll->setWidgetResizable(true);
+        auto *p = new QWidget();
+        auto *lay = new QVBoxLayout(p);
+        lay->setContentsMargins(18, 16, 18, 16);
+        lay->addWidget(makeHeader("Games", "Built-in quick mini-games right inside the Dynamic Island"));
+
+        /* Tic-Tac-Toe */
+        auto *tc = new QFrame(); tc->setObjectName("Card");
+        auto *tl = new QVBoxLayout(tc);
+        auto *tStat = new QLabel("Tic-Tac-Toe (XOX) — Your turn (X)"); tStat->setObjectName("CardTitle");
+        auto *board = new std::array<char, 9>{};
+        auto *over = new bool(false);
+        auto *btns = new std::array<QPushButton*, 9>{};
+        auto *tgrid = new QGridLayout();
+        auto checkWin = [board]() -> char {
+            static const int L[8][3] = {{0,1,2},{3,4,5},{6,7,8},{0,3,6},{1,4,7},{2,5,8},{0,4,8},{2,4,6}};
+            for (auto &l : L) if ((*board)[l[0]] && (*board)[l[0]] == (*board)[l[1]] && (*board)[l[0]] == (*board)[l[2]]) return (*board)[l[0]];
+            return 0;
+        };
+        for (int i = 0; i < 9; i++) {
+            auto *b = new QPushButton(" "); b->setObjectName("SecondaryBtn"); b->setFixedSize(56, 40);
+            (*btns)[i] = b;
+            connect(b, &QPushButton::clicked, this, [i, board, over, btns, tStat, checkWin]() {
+                if (*over || (*board)[i]) return;
+                (*board)[i] = 'X'; (*btns)[i]->setText("X");
+                if (checkWin() == 'X') { *over = true; tStat->setText("You Win! 🎉"); return; }
+                int empty[9], ec = 0;
+                for (int k = 0; k < 9; k++) if (!(*board)[k]) empty[ec++] = k;
+                if (ec == 0) { *over = true; tStat->setText("Draw!"); return; }
+                int c = empty[QRandomGenerator::global()->bounded(ec)];
+                (*board)[c] = 'O'; (*btns)[c]->setText("O");
+                if (checkWin() == 'O') { *over = true; tStat->setText("CPU Wins!"); }
+            });
+            tgrid->addWidget(b, i / 3, i % 3);
+        }
+        auto *tRes = new QPushButton("Reset"); tRes->setObjectName("SecondaryBtn");
+        connect(tRes, &QPushButton::clicked, this, [board, over, btns, tStat]() {
+            board->fill(0); *over = false;
+            for (auto *b : *btns) b->setText(" ");
+            tStat->setText("Your turn (X)");
+        });
+        auto *th = new QHBoxLayout(); th->addWidget(tStat, 1); th->addWidget(tRes);
+        tl->addLayout(th); tl->addLayout(tgrid);
+        lay->addWidget(tc);
+
+        /* Number Guess */
+        auto *gc = new QFrame(); gc->setObjectName("Card");
+        auto *gl = new QVBoxLayout(gc);
+        auto *gStat = new QLabel("Number Guess (1–100): Take a guess!"); gStat->setObjectName("CardTitle");
+        auto *gEd = new QLineEdit(); gEd->setPlaceholderText("1 - 100");
+        auto *gBtn = new QPushButton("Guess"); gBtn->setObjectName("PrimaryBtn");
+        auto *target = new int(QRandomGenerator::global()->bounded(1, 101));
+        auto *tries = new int(0);
+        connect(gBtn, &QPushButton::clicked, this, [gEd, gStat, target, tries]() {
+            int v = gEd->text().toInt();
+            if (v < 1 || v > 100) { gStat->setText("Enter 1–100"); return; }
+            (*tries)++;
+            if (v == *target) {
+                gStat->setText(QString("Correct! %1 in %2 tries! New number ready.").arg(v).arg(*tries));
+                *target = QRandomGenerator::global()->bounded(1, 101); *tries = 0;
+            } else {
+                gStat->setText(v < *target ? QString("Too LOW ↑ (Tries: %1)").arg(*tries) : QString("Too HIGH ↓ (Tries: %1)").arg(*tries));
+            }
+        });
+        auto *gr = new QHBoxLayout(); gr->addWidget(gEd, 1); gr->addWidget(gBtn);
+        gl->addWidget(gStat); gl->addLayout(gr);
+        lay->addWidget(gc);
+
+        /* Reaction Speed Test */
+        auto *rc = new QFrame(); rc->setObjectName("Card");
+        auto *rl = new QHBoxLayout(rc);
+        auto *rStat = new QLabel("Reaction Speed Test — Click Start"); rStat->setObjectName("CardTitle");
+        auto *rBtn = new QPushButton("Start Reaction Test"); rBtn->setObjectName("PrimaryBtn");
+        auto *rState = new int(0);
+        auto *rTimer = new QElapsedTimer();
+        auto *rDelay = new QTimer(this); rDelay->setSingleShot(true);
+        connect(rDelay, &QTimer::timeout, this, [rState, rTimer, rBtn, rStat]() {
+            *rState = 2; rTimer->start(); rBtn->setText("CLICK NOW! 🟢"); rStat->setText("GO! Click immediately!");
+        });
+        connect(rBtn, &QPushButton::clicked, this, [rState, rTimer, rDelay, rBtn, rStat]() {
+            if (*rState == 0) {
+                *rState = 1; rBtn->setText("Wait for Green..."); rStat->setText("Hold steady...");
+                rDelay->start(QRandomGenerator::global()->bounded(1200, 3000));
+            } else if (*rState == 1) {
+                rDelay->stop(); *rState = 0; rBtn->setText("Start Reaction Test"); rStat->setText("Too early! Try again.");
+            } else {
+                qint64 ms = rTimer->elapsed(); *rState = 0; rBtn->setText("Test Again");
+                rStat->setText(QString("Reaction Time: %1 ms ⚡").arg(ms));
+            }
+        });
+        rl->addWidget(rStat, 1); rl->addWidget(rBtn);
+        lay->addWidget(rc);
+
         lay->addStretch();
         scroll->setWidget(p);
         return scroll;
