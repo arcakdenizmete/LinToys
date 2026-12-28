@@ -6,6 +6,7 @@
 
 #include "style.h"
 #include "sysinfo.h"
+#include "yt_engine.h"
 
 #define COLLAPSED_W 330
 #define COLLAPSED_H 44
@@ -74,6 +75,12 @@ typedef struct {
     GtkWidget *vol_scale;
     GtkWidget *yt_url;
     GtkWidget *yt_client;
+    GtkListStore *yt_store;
+    GtkWidget *yt_tree;
+    YtVideoItem yt_items[16];
+    int yt_count;
+    char yt_last_id[32];
+    char yt_last_title[192];
 
     /* Games */
     GtkWidget *ttt_btns[9];
@@ -895,13 +902,80 @@ static void on_vol_apply(GtkButton *b, gpointer d) {
     show_toast(msg);
 }
 
+static void render_yt_items(void) {
+    gtk_list_store_clear(G.yt_store);
+    for (int i = 0; i < G.yt_count; i++) {
+        GtkTreeIter iter;
+        gtk_list_store_append(G.yt_store, &iter);
+        gtk_list_store_set(G.yt_store, &iter,
+                           0, G.yt_items[i].title,
+                           1, G.yt_items[i].channel,
+                           2, G.yt_items[i].duration,
+                           3, i, -1);
+    }
+}
+
+static int selected_yt_idx(void) {
+    GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(G.yt_tree));
+    GtkTreeModel *m = NULL;
+    GtkTreeIter iter;
+    if (!gtk_tree_selection_get_selected(sel, &m, &iter)) return -1;
+    int idx = -1;
+    gtk_tree_model_get(m, &iter, 3, &idx, -1);
+    return idx;
+}
+
+static void on_yt_search_clicked(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    const char *q = gtk_entry_get_text(GTK_ENTRY(G.yt_url));
+    if (!q || !*q) { show_toast("Enter a search query first."); return; }
+    show_toast("Searching YouTube...");
+    while (gtk_events_pending()) gtk_main_iteration();
+    G.yt_count = yt_engine_search(q, G.yt_items, 12);
+    render_yt_items();
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Found %d video(s) for '%s'", G.yt_count, q);
+    show_toast(msg);
+}
+
+static void on_yt_home_clicked(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    show_toast("Loading YouTube Home Feed...");
+    while (gtk_events_pending()) gtk_main_iteration();
+    G.yt_count = yt_engine_home_feed(G.yt_items, 12);
+    render_yt_items();
+    char msg[64];
+    snprintf(msg, sizeof(msg), "Home Feed loaded (%d videos)", G.yt_count);
+    show_toast(msg);
+}
+
+static void on_yt_rec_clicked(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    int idx = selected_yt_idx();
+    const char *id = (idx >= 0 && idx < G.yt_count) ? G.yt_items[idx].id : G.yt_last_id;
+    const char *title = (idx >= 0 && idx < G.yt_count) ? G.yt_items[idx].title : G.yt_last_title;
+    show_toast("Loading Recommended videos...");
+    while (gtk_events_pending()) gtk_main_iteration();
+    G.yt_count = yt_engine_recommended(id, title, G.yt_items, 12);
+    render_yt_items();
+    char msg[64];
+    snprintf(msg, sizeof(msg), "Loaded %d recommended video(s)", G.yt_count);
+    show_toast(msg);
+}
+
 static void on_yt_play_clicked(GtkButton *b, gpointer d) {
     (void)b;
     bool audio_only = GPOINTER_TO_INT(d) != 0;
-    const char *url = gtk_entry_get_text(GTK_ENTRY(G.yt_url));
+    int idx = selected_yt_idx();
+    const char *target = gtk_entry_get_text(GTK_ENTRY(G.yt_url));
+    if (idx >= 0 && idx < G.yt_count) {
+        target = G.yt_items[idx].id;
+        snprintf(G.yt_last_id, sizeof(G.yt_last_id), "%s", G.yt_items[idx].id);
+        snprintf(G.yt_last_title, sizeof(G.yt_last_title), "%s", G.yt_items[idx].title);
+    }
     char *client = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(G.yt_client));
     char msg[160];
-    sysinfo_youtube_play(url, client ? client : "android", audio_only, msg, sizeof(msg));
+    sysinfo_youtube_play(target, client ? client : "android", audio_only, msg, sizeof(msg));
     if (client) g_free(client);
     show_toast(msg);
 }
@@ -963,21 +1037,43 @@ static GtkWidget *build_media_page(void) {
     gtk_box_pack_start(GTK_BOX(yrow1), G.yt_url, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(yrow1), G.yt_client, FALSE, FALSE, 0);
 
-    GtkWidget *yrow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    GtkWidget *b_vid = gtk_button_new_with_label("▶ Watch Video"); add_class(b_vid, "primary-btn");
-    GtkWidget *b_aud = gtk_button_new_with_label("♫ Play Audio Only"); add_class(b_aud, "secondary-btn");
+    GtkWidget *yrow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *b_src = gtk_button_new_with_label("🔍 Search"); add_class(b_src, "primary-btn");
+    GtkWidget *b_hom = gtk_button_new_with_label("🏠 Home Feed"); add_class(b_hom, "secondary-btn");
+    GtkWidget *b_rec = gtk_button_new_with_label("✨ Recommended"); add_class(b_rec, "secondary-btn");
+    GtkWidget *b_vid = gtk_button_new_with_label("▶ Video"); add_class(b_vid, "primary-btn");
+    GtkWidget *b_aud = gtk_button_new_with_label("♫ Music"); add_class(b_aud, "secondary-btn");
     GtkWidget *b_stp = gtk_button_new_with_label("■ Stop"); add_class(b_stp, "danger-btn");
+    g_signal_connect(b_src, "clicked", G_CALLBACK(on_yt_search_clicked), NULL);
+    g_signal_connect(b_hom, "clicked", G_CALLBACK(on_yt_home_clicked), NULL);
+    g_signal_connect(b_rec, "clicked", G_CALLBACK(on_yt_rec_clicked), NULL);
     g_signal_connect(b_vid, "clicked", G_CALLBACK(on_yt_play_clicked), GINT_TO_POINTER(0));
     g_signal_connect(b_aud, "clicked", G_CALLBACK(on_yt_play_clicked), GINT_TO_POINTER(1));
     g_signal_connect(b_stp, "clicked", G_CALLBACK(on_yt_stop_clicked), NULL);
+    gtk_box_pack_start(GTK_BOX(yrow2), b_src, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(yrow2), b_hom, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(yrow2), b_rec, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(yrow2), b_vid, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(yrow2), b_aud, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(yrow2), b_stp, FALSE, FALSE, 0);
 
+    G.yt_store = gtk_list_store_new(4, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_INT);
+    G.yt_tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(G.yt_store));
+    const char *ycols[3] = {"Video Title", "Channel", "Duration"};
+    for (int i = 0; i < 3; i++) {
+        GtkCellRenderer *r = gtk_cell_renderer_text_new();
+        GtkTreeViewColumn *c = gtk_tree_view_column_new_with_attributes(ycols[i], r, "text", i, NULL);
+        gtk_tree_view_column_set_resizable(c, TRUE);
+        gtk_tree_view_append_column(GTK_TREE_VIEW(G.yt_tree), c);
+    }
+    GtkWidget *ysw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_container_add(GTK_CONTAINER(ysw), G.yt_tree);
+
     gtk_box_pack_start(GTK_BOX(ycard), yt, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ycard), yrow1, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(ycard), yrow2, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(page), ycard, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ycard), ysw, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(page), ycard, TRUE, TRUE, 0);
     return page;
 }
 
