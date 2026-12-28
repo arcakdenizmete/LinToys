@@ -25,10 +25,10 @@ src/sysinfo.o: src/sysinfo.c src/sysinfo.h
 src/yt_engine.o: src/yt_engine.c src/yt_engine.h
 	$(CC) $(CFLAGS) -c src/yt_engine.c -o src/yt_engine.o
 
-$(TARGET_GTK): src/main.c src/sysinfo.o src/yt_engine.o src/sysinfo.h src/yt_engine.h src/style.h
+$(TARGET_GTK): src/main.c src/sysinfo.o src/yt_engine.o src/sysinfo.h src/yt_engine.h src/style.h src/icons.h
 	$(CC) $(CFLAGS) $(GTK_CFLAGS) src/main.c src/sysinfo.o src/yt_engine.o -o $(TARGET_GTK) $(GTK_LDFLAGS)
 
-$(TARGET_QT): src/main_qt.cpp src/sysinfo.o src/yt_engine.o src/sysinfo.h src/yt_engine.h
+$(TARGET_QT): src/main_qt.cpp src/sysinfo.o src/yt_engine.o src/sysinfo.h src/yt_engine.h src/icons.h
 	$(CXX) $(QT_CFLAGS) src/main_qt.cpp src/sysinfo.o src/yt_engine.o -o $(TARGET_QT) $(QT_LDFLAGS)
 
 install: $(TARGET_GTK)
