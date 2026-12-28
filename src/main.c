@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "icons.h"
 #include "style.h"
 #include "sysinfo.h"
 #include "yt_engine.h"
@@ -21,7 +22,7 @@ typedef struct {
     GtkWidget *window;
     GtkWidget *island_box;
     GtkWidget *telemetry_lbl;
-    GtkWidget *chevron_lbl;
+    GtkWidget *chevron_img;
     GtkWidget *main_panel;
     GtkWidget *stack;
     GtkWidget *toast_lbl;
@@ -104,6 +105,40 @@ static void add_class(GtkWidget *w, const char *cls) {
     gtk_style_context_add_class(gtk_widget_get_style_context(w), cls);
 }
 
+static GdkPixbuf *svg_to_pixbuf(const char *svg, int size) {
+    GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_type("svg", NULL);
+    if (!loader) return NULL;
+    gdk_pixbuf_loader_set_size(loader, size, size);
+    gdk_pixbuf_loader_write(loader, (const guchar *)svg, strlen(svg), NULL);
+    gdk_pixbuf_loader_close(loader, NULL);
+    GdkPixbuf *pb = gdk_pixbuf_loader_get_pixbuf(loader);
+    if (pb) g_object_ref(pb);
+    g_object_unref(loader);
+    return pb;
+}
+
+static GtkWidget *make_svg_image(const char *svg, int size) {
+    GdkPixbuf *pb = svg_to_pixbuf(svg, size);
+    if (!pb) return gtk_image_new();
+    GtkWidget *img = gtk_image_new_from_pixbuf(pb);
+    g_object_unref(pb);
+    return img;
+}
+
+static GtkWidget *make_icon_button(const char *svg, const char *label, const char *cls) {
+    GtkWidget *btn = gtk_button_new();
+    if (cls) add_class(btn, cls);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_box_pack_start(GTK_BOX(box), make_svg_image(svg, 15), FALSE, FALSE, 0);
+    if (label && *label) {
+        GtkWidget *lbl = gtk_label_new(label);
+        gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+        gtk_box_pack_start(GTK_BOX(box), lbl, TRUE, TRUE, 0);
+    }
+    gtk_container_add(GTK_CONTAINER(btn), box);
+    return btn;
+}
+
 static gboolean hide_toast_cb(gpointer data) {
     (void)data;
     gtk_widget_hide(G.toast_lbl);
@@ -133,15 +168,18 @@ static void position_top_center(int width, int height) {
 static void toggle_menu(void) {
     G.expanded = !G.expanded;
     GtkStyleContext *ctx = gtk_widget_get_style_context(G.island_box);
+    GdkPixbuf *pb = svg_to_pixbuf(G.expanded ? SVG_CHEVRON_UP : SVG_CHEVRON_DOWN, 14);
+    if (pb) {
+        gtk_image_set_from_pixbuf(GTK_IMAGE(G.chevron_img), pb);
+        g_object_unref(pb);
+    }
     if (G.expanded) {
         gtk_style_context_add_class(ctx, "expanded");
-        gtk_label_set_text(GTK_LABEL(G.chevron_lbl), "▴");
         gtk_widget_show_all(G.main_panel);
         if (!G.toast_source) gtk_widget_hide(G.toast_lbl);
         position_top_center(EXPANDED_W, EXPANDED_H);
     } else {
         gtk_style_context_remove_class(ctx, "expanded");
-        gtk_label_set_text(GTK_LABEL(G.chevron_lbl), "▾");
         gtk_widget_hide(G.main_panel);
         position_top_center(COLLAPSED_W, COLLAPSED_H);
     }
@@ -163,17 +201,11 @@ static void on_close_dot_clicked(GtkButton *btn, gpointer data) {
     gtk_main_quit();
 }
 
-static GtkWidget *make_header(const char *title, const char *subtitle) {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+static GtkWidget *make_header(const char *title) {
     GtkWidget *t = gtk_label_new(title);
-    GtkWidget *s = gtk_label_new(subtitle);
     gtk_widget_set_halign(t, GTK_ALIGN_START);
-    gtk_widget_set_halign(s, GTK_ALIGN_START);
     add_class(t, "page-title");
-    add_class(s, "page-subtitle");
-    gtk_box_pack_start(GTK_BOX(box), t, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(box), s, FALSE, FALSE, 0);
-    return box;
+    return t;
 }
 
 static GtkWidget *make_metric_card(const char *title, GtkWidget **val, GtkWidget **sub, GtkWidget **bar) {
@@ -209,8 +241,8 @@ static GtkWidget *build_home_page(void) {
     gtk_container_set_border_width(GTK_CONTAINER(page), 18);
 
     GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    gtk_box_pack_start(GTK_BOX(top), make_header("Home", "Wintoys-style Linux dashboard, score & live telemetry"), TRUE, TRUE, 0);
-    G.score_lbl = gtk_label_new("Health Score: 100/100");
+    gtk_box_pack_start(GTK_BOX(top), make_header("Home"), TRUE, TRUE, 0);
+    G.score_lbl = gtk_label_new("Score: 100/100");
     add_class(G.score_lbl, "card");
     gtk_box_pack_end(GTK_BOX(top), G.score_lbl, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), top, FALSE, FALSE, 0);
@@ -320,11 +352,11 @@ static void on_app_uninstall(GtkButton *b, gpointer d) {
 static GtkWidget *build_apps_page(void) {
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_set_border_width(GTK_CONTAINER(page), 18);
-    gtk_box_pack_start(GTK_BOX(page), make_header("Apps", "Search, launch, and uninstall Linux apps (System, User, Flatpak, Snap)"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), make_header("Apps"), FALSE, FALSE, 0);
 
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     G.apps_search = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(G.apps_search), "Search apps by name or source...");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(G.apps_search), "Filter apps");
     g_signal_connect(G.apps_search, "changed", G_CALLBACK(on_apps_search_changed), NULL);
     GtkWidget *ref = gtk_button_new_with_label("Refresh");
     add_class(ref, "secondary-btn");
@@ -409,11 +441,11 @@ static void on_svc_action(GtkButton *b, gpointer data) {
 static GtkWidget *build_services_page(void) {
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_set_border_width(GTK_CONTAINER(page), 18);
-    gtk_box_pack_start(GTK_BOX(page), make_header("Services", "Inspect systemd units, filter optional background services & control boot state"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), make_header("Services"), FALSE, FALSE, 0);
 
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     G.svc_search = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(G.svc_search), "Filter systemd units...");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(G.svc_search), "Filter units");
     g_signal_connect(G.svc_search, "changed", G_CALLBACK(on_svc_filter_changed), NULL);
     G.svc_optional_only = gtk_check_button_new_with_label("Optional only");
     g_signal_connect(G.svc_optional_only, "toggled", G_CALLBACK(on_svc_filter_changed), NULL);
@@ -511,7 +543,7 @@ static GtkWidget *build_boost_page(void) {
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_set_border_width(GTK_CONTAINER(page), 18);
-    gtk_box_pack_start(GTK_BOX(page), make_header("Boost", "Ultimate Performance, CPU governor, Gaming Mode, VM tuning & Startup"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), make_header("Boost"), FALSE, FALSE, 0);
 
     GtkWidget *pwr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     add_class(pwr, "card");
@@ -670,7 +702,7 @@ static GtkWidget *build_health_page(void) {
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_set_border_width(GTK_CONTAINER(page), 18);
-    gtk_box_pack_start(GTK_BOX(page), make_header("Health", "Junk cleaner, SSD TRIM, Package Integrity (SFC), Icon Rebuild & Repair"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), make_header("Health"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), make_clean_card("User Trash", "Empty Trash", G.trash_dir, &G.trash_lbl), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(page), make_clean_card("Thumbnail Cache", "Clear Thumbnails", G.thumb_dir, &G.thumb_lbl), FALSE, FALSE, 0);
 
@@ -755,7 +787,7 @@ static GtkWidget *build_tweaks_page(void) {
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_set_border_width(GTK_CONTAINER(page), 18);
-    gtk_box_pack_start(GTK_BOX(page), make_header("Tweaks", "Desktop personalization, privacy, telemetry & configuration profiles"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), make_header("Tweaks"), FALSE, FALSE, 0);
 
     GtkWidget *desk = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     add_class(desk, "card");
@@ -851,7 +883,7 @@ static void on_ed_save(GtkButton *b, gpointer d) {
 static GtkWidget *build_editor_page(void) {
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_set_border_width(GTK_CONTAINER(page), 18);
-    gtk_box_pack_start(GTK_BOX(page), make_header("File Editor", "Open, edit, and save any text or config file directly"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), make_header("Editor"), FALSE, FALSE, 0);
 
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     G.ed_path = gtk_entry_new();
@@ -990,7 +1022,7 @@ static void on_yt_stop_clicked(GtkButton *b, gpointer d) {
 static GtkWidget *build_media_page(void) {
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_container_set_border_width(GTK_CONTAINER(page), 18);
-    gtk_box_pack_start(GTK_BOX(page), make_header("Media & YouTube", "Master volume control & YouTube client emulator (Video / Audio-only)"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), make_header("Media"), FALSE, FALSE, 0);
 
     GtkWidget *vcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     add_class(vcard, "card");
@@ -1023,12 +1055,12 @@ static GtkWidget *build_media_page(void) {
 
     GtkWidget *ycard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     add_class(ycard, "card");
-    GtkWidget *yt = gtk_label_new("YouTube Client Emulator (InnerTube android / ios / web)");
+    GtkWidget *yt = gtk_label_new("YouTube");
     gtk_widget_set_halign(yt, GTK_ALIGN_START);
     add_class(yt, "card-title");
     GtkWidget *yrow1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     G.yt_url = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(G.yt_url), "YouTube URL, Video ID, or search (e.g. lofi hip hop)...");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(G.yt_url), "Search or URL");
     G.yt_client = gtk_combo_box_text_new();
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(G.yt_client), "android");
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(G.yt_client), "ios");
@@ -1038,12 +1070,12 @@ static GtkWidget *build_media_page(void) {
     gtk_box_pack_start(GTK_BOX(yrow1), G.yt_client, FALSE, FALSE, 0);
 
     GtkWidget *yrow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    GtkWidget *b_src = gtk_button_new_with_label("🔍 Search"); add_class(b_src, "primary-btn");
-    GtkWidget *b_hom = gtk_button_new_with_label("🏠 Home Feed"); add_class(b_hom, "secondary-btn");
-    GtkWidget *b_rec = gtk_button_new_with_label("✨ Recommended"); add_class(b_rec, "secondary-btn");
-    GtkWidget *b_vid = gtk_button_new_with_label("▶ Video"); add_class(b_vid, "primary-btn");
-    GtkWidget *b_aud = gtk_button_new_with_label("♫ Music"); add_class(b_aud, "secondary-btn");
-    GtkWidget *b_stp = gtk_button_new_with_label("■ Stop"); add_class(b_stp, "danger-btn");
+    GtkWidget *b_src = make_icon_button(SVG_SEARCH, "Search", "primary-btn");
+    GtkWidget *b_hom = make_icon_button(SVG_HOME, "Home", "secondary-btn");
+    GtkWidget *b_rec = make_icon_button(SVG_RELATED, "Related", "secondary-btn");
+    GtkWidget *b_vid = make_icon_button(SVG_MEDIA, "Video", "primary-btn");
+    GtkWidget *b_aud = make_icon_button(SVG_MUSIC, "Music", "secondary-btn");
+    GtkWidget *b_stp = make_icon_button(SVG_STOP, "Stop", "danger-btn");
     g_signal_connect(b_src, "clicked", G_CALLBACK(on_yt_search_clicked), NULL);
     g_signal_connect(b_hom, "clicked", G_CALLBACK(on_yt_home_clicked), NULL);
     g_signal_connect(b_rec, "clicked", G_CALLBACK(on_yt_rec_clicked), NULL);
@@ -1104,7 +1136,7 @@ static void on_ttt_cell(GtkButton *b, gpointer d) {
     if (G.ttt_over || G.ttt_board[idx]) return;
     G.ttt_board[idx] = 'X';
     gtk_button_set_label(GTK_BUTTON(G.ttt_btns[idx]), "X");
-    if (ttt_winner() == 'X') { G.ttt_over = true; gtk_label_set_text(GTK_LABEL(G.ttt_status), "You Win! 🎉"); return; }
+    if (ttt_winner() == 'X') { G.ttt_over = true; gtk_label_set_text(GTK_LABEL(G.ttt_status), "You Win"); return; }
 
     int empty[9], ec = 0;
     for (int i = 0; i < 9; i++) if (!G.ttt_board[i]) empty[ec++] = i;
@@ -1126,9 +1158,9 @@ static void on_guess_submit(GtkButton *b, gpointer d) {
         G.guess_target = (rand() % 100) + 1;
         G.guess_tries = 0;
     } else if (val < G.guess_target) {
-        snprintf(buf, sizeof(buf), "Too LOW ↑ (Tries: %d)", G.guess_tries);
+        snprintf(buf, sizeof(buf), "Higher (Tries: %d)", G.guess_tries);
     } else {
-        snprintf(buf, sizeof(buf), "Too HIGH ↓ (Tries: %d)", G.guess_tries);
+        snprintf(buf, sizeof(buf), "Lower (Tries: %d)", G.guess_tries);
     }
     gtk_label_set_text(GTK_LABEL(G.guess_status), buf);
 }
@@ -1138,8 +1170,8 @@ static gboolean react_go_cb(gpointer d) {
     G.react_timer = 0;
     G.react_state = 2;
     G.react_go_us = g_get_monotonic_time();
-    gtk_button_set_label(GTK_BUTTON(G.react_btn), "CLICK NOW! 🟢");
-    gtk_label_set_text(GTK_LABEL(G.react_status), "GO! Click immediately!");
+    gtk_button_set_label(GTK_BUTTON(G.react_btn), "CLICK NOW");
+    gtk_label_set_text(GTK_LABEL(G.react_status), "GO");
     return G_SOURCE_REMOVE;
 }
 
@@ -1147,20 +1179,20 @@ static void on_react_click(GtkButton *b, gpointer d) {
     (void)b; (void)d;
     if (G.react_state == 0) {
         G.react_state = 1;
-        gtk_button_set_label(GTK_BUTTON(G.react_btn), "Wait for Green...");
-        gtk_label_set_text(GTK_LABEL(G.react_status), "Hold steady...");
+        gtk_button_set_label(GTK_BUTTON(G.react_btn), "Wait...");
+        gtk_label_set_text(GTK_LABEL(G.react_status), "Ready...");
         G.react_timer = g_timeout_add(1200 + (rand() % 1800), react_go_cb, NULL);
     } else if (G.react_state == 1) {
         if (G.react_timer) { g_source_remove(G.react_timer); G.react_timer = 0; }
         G.react_state = 0;
-        gtk_button_set_label(GTK_BUTTON(G.react_btn), "Start Reaction Test");
-        gtk_label_set_text(GTK_LABEL(G.react_status), "Too early! Try again.");
+        gtk_button_set_label(GTK_BUTTON(G.react_btn), "Start");
+        gtk_label_set_text(GTK_LABEL(G.react_status), "Too early");
     } else {
         gint64 ms = (g_get_monotonic_time() - G.react_go_us) / 1000;
         char buf[64];
-        snprintf(buf, sizeof(buf), "Reaction Time: %ld ms ⚡", (long)ms);
+        snprintf(buf, sizeof(buf), "%ld ms", (long)ms);
         G.react_state = 0;
-        gtk_button_set_label(GTK_BUTTON(G.react_btn), "Test Again");
+        gtk_button_set_label(GTK_BUTTON(G.react_btn), "Retry");
         gtk_label_set_text(GTK_LABEL(G.react_status), buf);
     }
 }
@@ -1174,7 +1206,7 @@ static GtkWidget *build_games_page(void) {
     GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
     GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
     gtk_container_set_border_width(GTK_CONTAINER(page), 18);
-    gtk_box_pack_start(GTK_BOX(page), make_header("Games", "Built-in quick mini-games right inside the Dynamic Island"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), make_header("Games"), FALSE, FALSE, 0);
 
     /* XOX */
     GtkWidget *tcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
@@ -1274,12 +1306,12 @@ static gboolean refresh_stats_cb(gpointer data) {
     snprintf(buf, sizeof(buf), "%.1f / %.1f GB used", st.disk_used_gb, st.disk_total_gb);
     gtk_label_set_text(GTK_LABEL(G.disk_sub), buf);
 
-    snprintf(buf, sizeof(buf), "↓ %.0f KB/s", st.net_rx_kbs);
+    snprintf(buf, sizeof(buf), "RX %.0f KB/s", st.net_rx_kbs);
     gtk_label_set_text(GTK_LABEL(G.net_val), buf);
     double net_frac = (st.net_rx_kbs + st.net_tx_kbs) / 2000.0;
     if (net_frac > 1.0) net_frac = 1.0;
     gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(G.net_bar), net_frac);
-    snprintf(buf, sizeof(buf), "↑ %.0f KB/s", st.net_tx_kbs);
+    snprintf(buf, sizeof(buf), "TX %.0f KB/s", st.net_tx_kbs);
     gtk_label_set_text(GTK_LABEL(G.net_sub), buf);
 
     gtk_label_set_text(GTK_LABEL(G.spec_os), st.os_name);
@@ -1289,7 +1321,7 @@ static gboolean refresh_stats_cb(gpointer data) {
     gtk_label_set_text(GTK_LABEL(G.spec_gpu), st.gpu_model);
     snprintf(buf, sizeof(buf), "%s (%s)", st.hostname, st.ip_address);
     gtk_label_set_text(GTK_LABEL(G.spec_host), buf);
-    if (st.has_battery) snprintf(buf, sizeof(buf), "%s · Bat %d%%%s", st.uptime_str, st.battery_percent, st.battery_charging ? " ⚡" : "");
+    if (st.has_battery) snprintf(buf, sizeof(buf), "%s · Bat %d%%%s", st.uptime_str, st.battery_percent, st.battery_charging ? " (Charging)" : "");
     else snprintf(buf, sizeof(buf), "%s", st.uptime_str);
     gtk_label_set_text(GTK_LABEL(G.spec_uptime), buf);
 
@@ -1341,23 +1373,25 @@ int main(int argc, char **argv) {
     gtk_event_box_set_visible_window(GTK_EVENT_BOX(click_area), FALSE);
     g_signal_connect(click_area, "button-press-event", G_CALLBACK(on_island_click), NULL);
 
-    GtkWidget *island_inner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    GtkWidget *brand = gtk_label_new("◆ LinToys");
+    GtkWidget *island_inner = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *logo = make_svg_image(SVG_LOGO, 15);
+    GtkWidget *brand = gtk_label_new("LinToys");
     gtk_widget_set_name(brand, "island-brand");
     G.telemetry_lbl = gtk_label_new("CPU 0% · RAM 0%");
     gtk_widget_set_name(G.telemetry_lbl, "island-telemetry");
-    G.chevron_lbl = gtk_label_new("▾");
-    gtk_widget_set_name(G.chevron_lbl, "island-chevron");
+    G.chevron_img = make_svg_image(SVG_CHEVRON_DOWN, 14);
 
+    gtk_box_pack_start(GTK_BOX(island_inner), logo, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(island_inner), brand, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(island_inner), G.telemetry_lbl, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(island_inner), G.chevron_lbl, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(island_inner), G.chevron_img, FALSE, FALSE, 0);
     gtk_container_add(GTK_CONTAINER(click_area), island_inner);
 
     /* Signature Red Circle Close Button on the Dynamic Island */
-    GtkWidget *close_dot = gtk_button_new_with_label("×");
+    GtkWidget *close_dot = gtk_button_new();
+    gtk_container_add(GTK_CONTAINER(close_dot), make_svg_image(SVG_CLOSE, 9));
     gtk_widget_set_name(close_dot, "red-close-dot");
-    gtk_widget_set_tooltip_text(close_dot, "Close LinToys");
+    gtk_widget_set_tooltip_text(close_dot, "Close");
     gtk_widget_set_valign(close_dot, GTK_ALIGN_CENTER);
     g_signal_connect(close_dot, "clicked", G_CALLBACK(on_close_dot_clicked), NULL);
 
@@ -1371,23 +1405,16 @@ int main(int argc, char **argv) {
 
     GtkWidget *sidebar = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_widget_set_name(sidebar, "sidebar");
-    gtk_widget_set_size_request(sidebar, 180, -1);
+    gtk_widget_set_size_request(sidebar, 165, -1);
 
-    const char *nav_labels[9] = {
-        "⌂  Home", "⊞  Apps", "⚙  Services", "⚡  Boost", "♥  Health", "✦  Tweaks",
-        "✎  Editor", "♫  Media & YT", "★  Games"
-    };
+    const char *nav_labels[9] = {"Home", "Apps", "Services", "Boost", "Health", "Tweaks", "Editor", "Media", "Games"};
+    const char *nav_svgs[9] = {SVG_HOME, SVG_APPS, SVG_SERVICES, SVG_BOOST, SVG_HEALTH, SVG_TWEAKS, SVG_EDITOR, SVG_MEDIA, SVG_GAMES};
     for (int i = 0; i < 9; i++) {
-        G.nav_btns[i] = gtk_button_new_with_label(nav_labels[i]);
+        G.nav_btns[i] = make_icon_button(nav_svgs[i], nav_labels[i], "nav-btn");
         gtk_widget_set_halign(G.nav_btns[i], GTK_ALIGN_FILL);
-        add_class(G.nav_btns[i], "nav-btn");
         g_signal_connect(G.nav_btns[i], "clicked", G_CALLBACK(on_nav_clicked), GINT_TO_POINTER(i));
         gtk_box_pack_start(GTK_BOX(sidebar), G.nav_btns[i], FALSE, FALSE, 0);
     }
-    GtkWidget *hint = gtk_label_new("Click island to collapse\nRed circle to exit");
-    add_class(hint, "card-sub");
-    gtk_label_set_justify(GTK_LABEL(hint), GTK_JUSTIFY_CENTER);
-    gtk_box_pack_end(GTK_BOX(sidebar), hint, FALSE, FALSE, 6);
     gtk_box_pack_start(GTK_BOX(G.main_panel), sidebar, FALSE, FALSE, 0);
 
     GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
