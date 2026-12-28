@@ -124,9 +124,10 @@ bool sysinfo_set_volume(int percent, char *msg, size_t msg_len);
 bool sysinfo_adjust_volume(int delta, char *msg, size_t msg_len);
 bool sysinfo_toggle_mute(char *msg, size_t msg_len);
 
-/* YouTube Client Emulation (Video & Audio-only) */
-bool sysinfo_youtube_play(const char *url, const char *client_type, bool audio_only, char *msg, size_t msg_len);
+/* YouTube Client Emulation (Video & Audio-only via yt-dlp) */
+bool sysinfo_youtube_play(const char *query_or_url, const char *client_type, bool audio_only, char *msg, size_t msg_len);
 void sysinfo_youtube_stop(char *msg, size_t msg_len);
+void sysinfo_youtube_now_playing(char *out, size_t out_len);
 
 #ifdef __cplusplus
 }
