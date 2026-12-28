@@ -1046,3 +1046,212 @@ bool sysinfo_import_profile(char *msg, size_t msg_len) {
     snprintf(msg, msg_len, "Profile restored (%d setting(s) applied)", applied);
     return true;
 }
+
+/* ==================== File Editor ==================== */
+
+char *sysinfo_read_file(const char *path, char *msg, size_t msg_len) {
+    if (!path || !*path) {
+        snprintf(msg, msg_len, "Enter a file path first");
+        return NULL;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        snprintf(msg, msg_len, "Cannot open file: %s", strerror(errno));
+        return NULL;
+    }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    if (sz < 0) sz = 0;
+    if (sz > 2 * 1024 * 1024) sz = 2 * 1024 * 1024; /* 2 MB safety cap */
+    rewind(f);
+    char *buf = (char *)malloc((size_t)sz + 1);
+    if (!buf) {
+        fclose(f);
+        snprintf(msg, msg_len, "Out of memory");
+        return NULL;
+    }
+    size_t rd = fread(buf, 1, (size_t)sz, f);
+    buf[rd] = '\0';
+    fclose(f);
+    snprintf(msg, msg_len, "Loaded %zu bytes from %s", rd, path);
+    return buf;
+}
+
+bool sysinfo_write_file(const char *path, const char *content, char *msg, size_t msg_len) {
+    if (!path || !*path) {
+        snprintf(msg, msg_len, "Enter a file path first");
+        return false;
+    }
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        snprintf(msg, msg_len, "Cannot save file: %s", strerror(errno));
+        return false;
+    }
+    size_t len = content ? strlen(content) : 0;
+    size_t wr = fwrite(content ? content : "", 1, len, f);
+    fclose(f);
+    if (wr == len) {
+        snprintf(msg, msg_len, "Saved %zu bytes to %s", wr, path);
+        return true;
+    }
+    snprintf(msg, msg_len, "Partial write error");
+    return false;
+}
+
+/* ==================== Audio / Volume ==================== */
+
+int sysinfo_get_volume(void) {
+    if (has_binary("wpctl")) {
+        FILE *p = popen("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", "r");
+        if (p) {
+            double v = 0.5;
+            if (fscanf(p, "Volume: %lf", &v) == 1) {
+                pclose(p);
+                int pct = (int)(v * 100.0 + 0.5);
+                return pct < 0 ? 0 : (pct > 150 ? 150 : pct);
+            }
+            pclose(p);
+        }
+    }
+    if (has_binary("pactl")) {
+        FILE *p = popen("pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null | grep -o '[0-9]\\+%' | head -n 1", "r");
+        if (p) {
+            int pct = 50;
+            if (fscanf(p, "%d%%", &pct) == 1) {
+                pclose(p);
+                return pct;
+            }
+            pclose(p);
+        }
+    }
+    if (has_binary("amixer")) {
+        FILE *p = popen("amixer get Master 2>/dev/null | grep -o '[0-9]\\+%' | head -n 1", "r");
+        if (p) {
+            int pct = 50;
+            if (fscanf(p, "%d%%", &pct) == 1) {
+                pclose(p);
+                return pct;
+            }
+            pclose(p);
+        }
+    }
+    return 50;
+}
+
+bool sysinfo_set_volume(int percent, char *msg, size_t msg_len) {
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    char cmd[160];
+    if (has_binary("wpctl")) {
+        snprintf(cmd, sizeof(cmd), "wpctl set-volume @DEFAULT_AUDIO_SINK@ %d%% >/dev/null 2>&1", percent);
+    } else if (has_binary("pactl")) {
+        snprintf(cmd, sizeof(cmd), "pactl set-sink-volume @DEFAULT_SINK@ %d%% >/dev/null 2>&1", percent);
+    } else if (has_binary("amixer")) {
+        snprintf(cmd, sizeof(cmd), "amixer set Master %d%% >/dev/null 2>&1", percent);
+    } else {
+        snprintf(msg, msg_len, "No audio backend (wpctl/pactl/amixer) found");
+        return false;
+    }
+    if (system(cmd) == 0) {
+        snprintf(msg, msg_len, "Volume set to %d%%", percent);
+        return true;
+    }
+    snprintf(msg, msg_len, "Failed to change volume");
+    return false;
+}
+
+bool sysinfo_adjust_volume(int delta, char *msg, size_t msg_len) {
+    int cur = sysinfo_get_volume();
+    return sysinfo_set_volume(cur + delta, msg, msg_len);
+}
+
+bool sysinfo_toggle_mute(char *msg, size_t msg_len) {
+    int rc = -1;
+    if (has_binary("wpctl")) rc = system("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle >/dev/null 2>&1");
+    else if (has_binary("pactl")) rc = system("pactl set-sink-mute @DEFAULT_SINK@ toggle >/dev/null 2>&1");
+    else if (has_binary("amixer")) rc = system("amixer set Master toggle >/dev/null 2>&1");
+    if (rc == 0) {
+        snprintf(msg, msg_len, "Audio mute toggled");
+        return true;
+    }
+    snprintf(msg, msg_len, "Could not toggle mute");
+    return false;
+}
+
+/* ==================== YouTube Client Emulation ==================== */
+
+static pid_t g_yt_pid = -1;
+
+static void sanitize_url(const char *in, char *out, size_t out_len) {
+    size_t j = 0;
+    for (size_t i = 0; in && in[i] && j + 1 < out_len; i++) {
+        char c = in[i];
+        if (isalnum((unsigned char)c) || c == ':' || c == '/' || c == '.' || c == '-' || c == '_' || c == '?' || c == '=' || c == '&') {
+            out[j++] = c;
+        }
+    }
+    out[j] = '\0';
+}
+
+void sysinfo_youtube_stop(char *msg, size_t msg_len) {
+    if (g_yt_pid > 0) {
+        char cmd[64];
+        snprintf(cmd, sizeof(cmd), "pkill -P %d >/dev/null 2>&1; kill %d >/dev/null 2>&1", (int)g_yt_pid, (int)g_yt_pid);
+        (void)system(cmd);
+        g_yt_pid = -1;
+        snprintf(msg, msg_len, "Stopped YouTube playback");
+    } else {
+        snprintf(msg, msg_len, "No active YouTube player process");
+    }
+}
+
+bool sysinfo_youtube_play(const char *url, const char *client_type, bool audio_only, char *msg, size_t msg_len) {
+    char safe_url[512];
+    sanitize_url(url, safe_url, sizeof(safe_url));
+    if (!safe_url[0]) {
+        snprintf(msg, msg_len, "Enter a valid YouTube URL or video ID");
+        return false;
+    }
+    char full_url[600];
+    if (strncmp(safe_url, "http://", 7) == 0 || strncmp(safe_url, "https://", 8) == 0) {
+        snprintf(full_url, sizeof(full_url), "%s", safe_url);
+    } else {
+        snprintf(full_url, sizeof(full_url), "https://www.youtube.com/watch?v=%s", safe_url);
+    }
+
+    const char *client = (client_type && *client_type) ? client_type : "android";
+    char dummy[64];
+    if (g_yt_pid > 0) sysinfo_youtube_stop(dummy, sizeof(dummy));
+
+    /* Build playback pipeline emulating selected YouTube InnerTube client */
+    char cmd[1200];
+    if (has_binary("mpv")) {
+        snprintf(cmd, sizeof(cmd),
+                 "mpv %s --ytdl-raw-options=extractor-args=youtube:player_client=%s '%s' >/dev/null 2>&1",
+                 audio_only ? "--no-video" : "", client, full_url);
+    } else if (has_binary("yt-dlp") && has_binary("ffplay")) {
+        snprintf(cmd, sizeof(cmd),
+                 "yt-dlp --extractor-args 'youtube:player_client=%s' -f '%s' -o - '%s' 2>/dev/null | ffplay %s -autoexit - >/dev/null 2>&1",
+                 client, audio_only ? "bestaudio" : "best", full_url, audio_only ? "-nodisp" : "");
+    } else if (has_binary("vlc")) {
+        snprintf(cmd, sizeof(cmd), "vlc %s '%s' >/dev/null 2>&1", audio_only ? "--no-video" : "", full_url);
+    } else if (has_binary("xdg-open")) {
+        snprintf(cmd, sizeof(cmd), "xdg-open '%s' >/dev/null 2>&1", full_url);
+    } else {
+        snprintf(msg, msg_len, "Install mpv or yt-dlp + ffplay for direct YouTube client playback");
+        return false;
+    }
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    } else if (pid > 0) {
+        g_yt_pid = pid;
+        snprintf(msg, msg_len, "YouTube (%s client) started in %s mode", client, audio_only ? "Audio-Only" : "Video");
+        return true;
+    }
+    snprintf(msg, msg_len, "Failed to start YouTube playback");
+    return false;
+}
