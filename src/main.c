@@ -151,6 +151,8 @@ static gboolean on_island_click(GtkWidget *w, GdkEventButton *ev, gpointer data)
 
 static void on_close_dot_clicked(GtkButton *btn, gpointer data) {
     (void)btn; (void)data;
+    char dummy[64];
+    sysinfo_youtube_stop(dummy, sizeof(dummy));
     gtk_main_quit();
 }
 
@@ -952,7 +954,7 @@ static GtkWidget *build_media_page(void) {
     add_class(yt, "card-title");
     GtkWidget *yrow1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     G.yt_url = gtk_entry_new();
-    gtk_entry_set_placeholder_text(GTK_ENTRY(G.yt_url), "Paste YouTube URL or Video ID (e.g. dQw4w9WgXcQ)...");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(G.yt_url), "YouTube URL, Video ID, or search (e.g. lofi hip hop)...");
     G.yt_client = gtk_combo_box_text_new();
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(G.yt_client), "android");
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(G.yt_client), "ios");
