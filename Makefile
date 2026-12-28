@@ -22,11 +22,14 @@ both: $(TARGET_GTK) $(TARGET_QT)
 src/sysinfo.o: src/sysinfo.c src/sysinfo.h
 	$(CC) $(CFLAGS) -c src/sysinfo.c -o src/sysinfo.o
 
-$(TARGET_GTK): src/main.c src/sysinfo.o src/sysinfo.h src/style.h
-	$(CC) $(CFLAGS) $(GTK_CFLAGS) src/main.c src/sysinfo.o -o $(TARGET_GTK) $(GTK_LDFLAGS)
+src/yt_engine.o: src/yt_engine.c src/yt_engine.h
+	$(CC) $(CFLAGS) -c src/yt_engine.c -o src/yt_engine.o
 
-$(TARGET_QT): src/main_qt.cpp src/sysinfo.o src/sysinfo.h
-	$(CXX) $(QT_CFLAGS) src/main_qt.cpp src/sysinfo.o -o $(TARGET_QT) $(QT_LDFLAGS)
+$(TARGET_GTK): src/main.c src/sysinfo.o src/yt_engine.o src/sysinfo.h src/yt_engine.h src/style.h
+	$(CC) $(CFLAGS) $(GTK_CFLAGS) src/main.c src/sysinfo.o src/yt_engine.o -o $(TARGET_GTK) $(GTK_LDFLAGS)
+
+$(TARGET_QT): src/main_qt.cpp src/sysinfo.o src/yt_engine.o src/sysinfo.h src/yt_engine.h
+	$(CXX) $(QT_CFLAGS) src/main_qt.cpp src/sysinfo.o src/yt_engine.o -o $(TARGET_QT) $(QT_LDFLAGS)
 
 install: $(TARGET_GTK)
 	install -Dm755 $(TARGET_GTK) $(HOME)/.local/bin/$(TARGET_GTK)
