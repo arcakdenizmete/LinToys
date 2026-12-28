@@ -24,7 +24,7 @@ typedef struct {
     GtkWidget *main_panel;
     GtkWidget *stack;
     GtkWidget *toast_lbl;
-    GtkWidget *nav_btns[6];
+    GtkWidget *nav_btns[9];
     bool expanded;
     guint toast_source;
 
@@ -64,6 +64,31 @@ typedef struct {
     GtkWidget *failed_lbl;
     char trash_dir[512];
     char thumb_dir[512];
+
+    /* Editor */
+    GtkWidget *ed_path;
+    GtkWidget *ed_text;
+
+    /* Media & YouTube */
+    GtkWidget *vol_lbl;
+    GtkWidget *vol_scale;
+    GtkWidget *yt_url;
+    GtkWidget *yt_client;
+
+    /* Games */
+    GtkWidget *ttt_btns[9];
+    GtkWidget *ttt_status;
+    char ttt_board[9];
+    bool ttt_over;
+    GtkWidget *guess_entry;
+    GtkWidget *guess_status;
+    int guess_target;
+    int guess_tries;
+    GtkWidget *react_btn;
+    GtkWidget *react_status;
+    int react_state; /* 0=idle, 1=waiting, 2=go */
+    gint64 react_go_us;
+    guint react_timer;
 } AppState;
 
 static AppState G;
@@ -777,13 +802,342 @@ static GtkWidget *build_tweaks_page(void) {
 }
 
 static void select_tab(int idx) {
-    const char *names[6] = {"home", "apps", "services", "boost", "health", "tweaks"};
+    const char *names[9] = {"home", "apps", "services", "boost", "health", "tweaks", "editor", "media", "games"};
     gtk_stack_set_visible_child_name(GTK_STACK(G.stack), names[idx]);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 9; i++) {
         GtkStyleContext *ctx = gtk_widget_get_style_context(G.nav_btns[i]);
         if (i == idx) gtk_style_context_add_class(ctx, "active");
         else gtk_style_context_remove_class(ctx, "active");
     }
+}
+
+/* ==================== Editor Page ==================== */
+
+static void on_ed_open(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    const char *p = gtk_entry_get_text(GTK_ENTRY(G.ed_path));
+    char msg[160];
+    char *txt = sysinfo_read_file(p, msg, sizeof(msg));
+    if (txt) {
+        GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(G.ed_text));
+        gtk_text_buffer_set_text(buf, txt, -1);
+        free(txt);
+    }
+    show_toast(msg);
+}
+
+static void on_ed_save(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    const char *p = gtk_entry_get_text(GTK_ENTRY(G.ed_path));
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(G.ed_text));
+    GtkTextIter s, e;
+    gtk_text_buffer_get_bounds(buf, &s, &e);
+    char *txt = gtk_text_buffer_get_text(buf, &s, &e, FALSE);
+    char msg[160];
+    sysinfo_write_file(p, txt, msg, sizeof(msg));
+    g_free(txt);
+    show_toast(msg);
+}
+
+static GtkWidget *build_editor_page(void) {
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 18);
+    gtk_box_pack_start(GTK_BOX(page), make_header("File Editor", "Open, edit, and save any text or config file directly"), FALSE, FALSE, 0);
+
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    G.ed_path = gtk_entry_new();
+    gtk_entry_set_text(GTK_ENTRY(G.ed_path), "/tmp/lintoys_note.txt");
+    GtkWidget *open_b = gtk_button_new_with_label("Open");
+    add_class(open_b, "secondary-btn");
+    g_signal_connect(open_b, "clicked", G_CALLBACK(on_ed_open), NULL);
+    GtkWidget *save_b = gtk_button_new_with_label("Save");
+    add_class(save_b, "primary-btn");
+    g_signal_connect(save_b, "clicked", G_CALLBACK(on_ed_save), NULL);
+    gtk_box_pack_start(GTK_BOX(bar), G.ed_path, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(bar), open_b, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(bar), save_b, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), bar, FALSE, FALSE, 0);
+
+    G.ed_text = gtk_text_view_new();
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(G.ed_text), TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(G.ed_text), GTK_WRAP_WORD_CHAR);
+    GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_container_add(GTK_CONTAINER(sw), G.ed_text);
+    gtk_box_pack_start(GTK_BOX(page), sw, TRUE, TRUE, 0);
+    return page;
+}
+
+/* ==================== Media & YouTube Client Page ==================== */
+
+static void sync_vol_ui(int v) {
+    char buf[48];
+    snprintf(buf, sizeof(buf), "Master Volume: %d%%", v);
+    gtk_label_set_text(GTK_LABEL(G.vol_lbl), buf);
+    gtk_range_set_value(GTK_RANGE(G.vol_scale), v);
+}
+
+static void on_vol_delta(GtkButton *b, gpointer d) {
+    (void)b;
+    char msg[128];
+    sysinfo_adjust_volume(GPOINTER_TO_INT(d), msg, sizeof(msg));
+    sync_vol_ui(sysinfo_get_volume());
+    show_toast(msg);
+}
+
+static void on_vol_apply(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    char msg[128];
+    int v = (int)gtk_range_get_value(GTK_RANGE(G.vol_scale));
+    sysinfo_set_volume(v, msg, sizeof(msg));
+    sync_vol_ui(v);
+    show_toast(msg);
+}
+
+static void on_yt_play_clicked(GtkButton *b, gpointer d) {
+    (void)b;
+    bool audio_only = GPOINTER_TO_INT(d) != 0;
+    const char *url = gtk_entry_get_text(GTK_ENTRY(G.yt_url));
+    char *client = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(G.yt_client));
+    char msg[160];
+    sysinfo_youtube_play(url, client ? client : "android", audio_only, msg, sizeof(msg));
+    if (client) g_free(client);
+    show_toast(msg);
+}
+
+static void on_yt_stop_clicked(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    char msg[128];
+    sysinfo_youtube_stop(msg, sizeof(msg));
+    show_toast(msg);
+}
+
+static GtkWidget *build_media_page(void) {
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 18);
+    gtk_box_pack_start(GTK_BOX(page), make_header("Media & YouTube", "Master volume control & YouTube client emulator (Video / Audio-only)"), FALSE, FALSE, 0);
+
+    GtkWidget *vcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    add_class(vcard, "card");
+    int cur_v = sysinfo_get_volume();
+    char vbuf[48]; snprintf(vbuf, sizeof(vbuf), "Master Volume: %d%%", cur_v);
+    G.vol_lbl = gtk_label_new(vbuf);
+    gtk_widget_set_halign(G.vol_lbl, GTK_ALIGN_START);
+    add_class(G.vol_lbl, "card-title");
+    G.vol_scale = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 100, 1);
+    gtk_scale_set_draw_value(GTK_SCALE(G.vol_scale), FALSE);
+    gtk_range_set_value(GTK_RANGE(G.vol_scale), cur_v);
+
+    GtkWidget *vrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *b_dn = gtk_button_new_with_label("Vol -10%"); add_class(b_dn, "secondary-btn");
+    GtkWidget *b_up = gtk_button_new_with_label("Vol +10%"); add_class(b_up, "secondary-btn");
+    GtkWidget *b_mt = gtk_button_new_with_label("Mute / Unmute"); add_class(b_mt, "danger-btn");
+    GtkWidget *b_ap = gtk_button_new_with_label("Set Slider"); add_class(b_ap, "primary-btn");
+    g_signal_connect(b_dn, "clicked", G_CALLBACK(on_vol_delta), GINT_TO_POINTER(-10));
+    g_signal_connect(b_up, "clicked", G_CALLBACK(on_vol_delta), GINT_TO_POINTER(10));
+    g_signal_connect(b_mt, "clicked", G_CALLBACK(on_simple_action), (gpointer)sysinfo_toggle_mute);
+    g_signal_connect(b_ap, "clicked", G_CALLBACK(on_vol_apply), NULL);
+    gtk_box_pack_start(GTK_BOX(vrow), b_dn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vrow), b_up, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vrow), b_mt, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vrow), b_ap, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vcard), G.vol_lbl, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vcard), G.vol_scale, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(vcard), vrow, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), vcard, FALSE, FALSE, 0);
+
+    GtkWidget *ycard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    add_class(ycard, "card");
+    GtkWidget *yt = gtk_label_new("YouTube Client Emulator (InnerTube android / ios / web)");
+    gtk_widget_set_halign(yt, GTK_ALIGN_START);
+    add_class(yt, "card-title");
+    GtkWidget *yrow1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    G.yt_url = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(G.yt_url), "Paste YouTube URL or Video ID (e.g. dQw4w9WgXcQ)...");
+    G.yt_client = gtk_combo_box_text_new();
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(G.yt_client), "android");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(G.yt_client), "ios");
+    gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(G.yt_client), "web");
+    gtk_combo_box_set_active(GTK_COMBO_BOX(G.yt_client), 0);
+    gtk_box_pack_start(GTK_BOX(yrow1), G.yt_url, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(yrow1), G.yt_client, FALSE, FALSE, 0);
+
+    GtkWidget *yrow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *b_vid = gtk_button_new_with_label("▶ Watch Video"); add_class(b_vid, "primary-btn");
+    GtkWidget *b_aud = gtk_button_new_with_label("♫ Play Audio Only"); add_class(b_aud, "secondary-btn");
+    GtkWidget *b_stp = gtk_button_new_with_label("■ Stop"); add_class(b_stp, "danger-btn");
+    g_signal_connect(b_vid, "clicked", G_CALLBACK(on_yt_play_clicked), GINT_TO_POINTER(0));
+    g_signal_connect(b_aud, "clicked", G_CALLBACK(on_yt_play_clicked), GINT_TO_POINTER(1));
+    g_signal_connect(b_stp, "clicked", G_CALLBACK(on_yt_stop_clicked), NULL);
+    gtk_box_pack_start(GTK_BOX(yrow2), b_vid, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(yrow2), b_aud, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(yrow2), b_stp, FALSE, FALSE, 0);
+
+    gtk_box_pack_start(GTK_BOX(ycard), yt, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ycard), yrow1, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(ycard), yrow2, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), ycard, FALSE, FALSE, 0);
+    return page;
+}
+
+/* ==================== Built-in Mini Games Page ==================== */
+
+static char ttt_winner(void) {
+    static const int lines[8][3] = {
+        {0,1,2},{3,4,5},{6,7,8},{0,3,6},{1,4,7},{2,5,8},{0,4,8},{2,4,6}
+    };
+    for (int i = 0; i < 8; i++) {
+        char a = G.ttt_board[lines[i][0]];
+        if (a && a == G.ttt_board[lines[i][1]] && a == G.ttt_board[lines[i][2]]) return a;
+    }
+    return 0;
+}
+
+static void ttt_reset(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    memset(G.ttt_board, 0, sizeof(G.ttt_board));
+    G.ttt_over = false;
+    for (int i = 0; i < 9; i++) gtk_button_set_label(GTK_BUTTON(G.ttt_btns[i]), " ");
+    gtk_label_set_text(GTK_LABEL(G.ttt_status), "Your turn (X)");
+}
+
+static void on_ttt_cell(GtkButton *b, gpointer d) {
+    (void)b;
+    int idx = GPOINTER_TO_INT(d);
+    if (G.ttt_over || G.ttt_board[idx]) return;
+    G.ttt_board[idx] = 'X';
+    gtk_button_set_label(GTK_BUTTON(G.ttt_btns[idx]), "X");
+    if (ttt_winner() == 'X') { G.ttt_over = true; gtk_label_set_text(GTK_LABEL(G.ttt_status), "You Win! 🎉"); return; }
+
+    int empty[9], ec = 0;
+    for (int i = 0; i < 9; i++) if (!G.ttt_board[i]) empty[ec++] = i;
+    if (ec == 0) { G.ttt_over = true; gtk_label_set_text(GTK_LABEL(G.ttt_status), "Draw!"); return; }
+    int cpu = empty[rand() % ec];
+    G.ttt_board[cpu] = 'O';
+    gtk_button_set_label(GTK_BUTTON(G.ttt_btns[cpu]), "O");
+    if (ttt_winner() == 'O') { G.ttt_over = true; gtk_label_set_text(GTK_LABEL(G.ttt_status), "CPU Wins!"); }
+}
+
+static void on_guess_submit(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    int val = atoi(gtk_entry_get_text(GTK_ENTRY(G.guess_entry)));
+    if (val < 1 || val > 100) { gtk_label_set_text(GTK_LABEL(G.guess_status), "Enter a number between 1 and 100"); return; }
+    G.guess_tries++;
+    char buf[96];
+    if (val == G.guess_target) {
+        snprintf(buf, sizeof(buf), "Correct! %d in %d tries! New number ready.", val, G.guess_tries);
+        G.guess_target = (rand() % 100) + 1;
+        G.guess_tries = 0;
+    } else if (val < G.guess_target) {
+        snprintf(buf, sizeof(buf), "Too LOW ↑ (Tries: %d)", G.guess_tries);
+    } else {
+        snprintf(buf, sizeof(buf), "Too HIGH ↓ (Tries: %d)", G.guess_tries);
+    }
+    gtk_label_set_text(GTK_LABEL(G.guess_status), buf);
+}
+
+static gboolean react_go_cb(gpointer d) {
+    (void)d;
+    G.react_timer = 0;
+    G.react_state = 2;
+    G.react_go_us = g_get_monotonic_time();
+    gtk_button_set_label(GTK_BUTTON(G.react_btn), "CLICK NOW! 🟢");
+    gtk_label_set_text(GTK_LABEL(G.react_status), "GO! Click immediately!");
+    return G_SOURCE_REMOVE;
+}
+
+static void on_react_click(GtkButton *b, gpointer d) {
+    (void)b; (void)d;
+    if (G.react_state == 0) {
+        G.react_state = 1;
+        gtk_button_set_label(GTK_BUTTON(G.react_btn), "Wait for Green...");
+        gtk_label_set_text(GTK_LABEL(G.react_status), "Hold steady...");
+        G.react_timer = g_timeout_add(1200 + (rand() % 1800), react_go_cb, NULL);
+    } else if (G.react_state == 1) {
+        if (G.react_timer) { g_source_remove(G.react_timer); G.react_timer = 0; }
+        G.react_state = 0;
+        gtk_button_set_label(GTK_BUTTON(G.react_btn), "Start Reaction Test");
+        gtk_label_set_text(GTK_LABEL(G.react_status), "Too early! Try again.");
+    } else {
+        gint64 ms = (g_get_monotonic_time() - G.react_go_us) / 1000;
+        char buf[64];
+        snprintf(buf, sizeof(buf), "Reaction Time: %ld ms ⚡", (long)ms);
+        G.react_state = 0;
+        gtk_button_set_label(GTK_BUTTON(G.react_btn), "Test Again");
+        gtk_label_set_text(GTK_LABEL(G.react_status), buf);
+    }
+}
+
+static GtkWidget *build_games_page(void) {
+    srand((unsigned int)g_get_real_time());
+    G.guess_target = (rand() % 100) + 1;
+    G.guess_tries = 0;
+    G.react_state = 0;
+
+    GtkWidget *scroll = gtk_scrolled_window_new(NULL, NULL);
+    GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_container_set_border_width(GTK_CONTAINER(page), 18);
+    gtk_box_pack_start(GTK_BOX(page), make_header("Games", "Built-in quick mini-games right inside the Dynamic Island"), FALSE, FALSE, 0);
+
+    /* XOX */
+    GtkWidget *tcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    add_class(tcard, "card");
+    GtkWidget *th = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    G.ttt_status = gtk_label_new("Tic-Tac-Toe (XOX) — Your turn (X)");
+    gtk_widget_set_halign(G.ttt_status, GTK_ALIGN_START);
+    add_class(G.ttt_status, "card-title");
+    GtkWidget *tres = gtk_button_new_with_label("Reset");
+    add_class(tres, "secondary-btn");
+    g_signal_connect(tres, "clicked", G_CALLBACK(ttt_reset), NULL);
+    gtk_box_pack_start(GTK_BOX(th), G.ttt_status, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(th), tres, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(tcard), th, FALSE, FALSE, 0);
+
+    GtkWidget *tgrid = gtk_grid_new();
+    gtk_grid_set_row_spacing(GTK_GRID(tgrid), 6);
+    gtk_grid_set_column_spacing(GTK_GRID(tgrid), 6);
+    for (int i = 0; i < 9; i++) {
+        G.ttt_btns[i] = gtk_button_new_with_label(" ");
+        gtk_widget_set_size_request(G.ttt_btns[i], 54, 42);
+        add_class(G.ttt_btns[i], "secondary-btn");
+        g_signal_connect(G.ttt_btns[i], "clicked", G_CALLBACK(on_ttt_cell), GINT_TO_POINTER(i));
+        gtk_grid_attach(GTK_GRID(tgrid), G.ttt_btns[i], i % 3, i / 3, 1, 1);
+    }
+    gtk_box_pack_start(GTK_BOX(tcard), tgrid, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), tcard, FALSE, FALSE, 0);
+
+    /* Number Guess */
+    GtkWidget *gcard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    add_class(gcard, "card");
+    G.guess_status = gtk_label_new("Number Guess (1–100): Take a guess!");
+    gtk_widget_set_halign(G.guess_status, GTK_ALIGN_START);
+    add_class(G.guess_status, "card-title");
+    GtkWidget *grow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    G.guess_entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(G.guess_entry), "1 - 100");
+    GtkWidget *gbtn = gtk_button_new_with_label("Guess");
+    add_class(gbtn, "primary-btn");
+    g_signal_connect(gbtn, "clicked", G_CALLBACK(on_guess_submit), NULL);
+    gtk_box_pack_start(GTK_BOX(grow), G.guess_entry, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(grow), gbtn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(gcard), G.guess_status, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(gcard), grow, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), gcard, FALSE, FALSE, 0);
+
+    /* Reaction Timer */
+    GtkWidget *rcard = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    add_class(rcard, "card");
+    G.react_status = gtk_label_new("Reaction Speed Test — Click Start");
+    gtk_widget_set_halign(G.react_status, GTK_ALIGN_START);
+    add_class(G.react_status, "card-title");
+    G.react_btn = gtk_button_new_with_label("Start Reaction Test");
+    add_class(G.react_btn, "primary-btn");
+    g_signal_connect(G.react_btn, "clicked", G_CALLBACK(on_react_click), NULL);
+    gtk_box_pack_start(GTK_BOX(rcard), G.react_status, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(rcard), G.react_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(page), rcard, FALSE, FALSE, 0);
+
+    gtk_container_add(GTK_CONTAINER(scroll), page);
+    return scroll;
 }
 
 static void on_nav_clicked(GtkButton *b, gpointer data) {
@@ -921,8 +1275,11 @@ int main(int argc, char **argv) {
     gtk_widget_set_name(sidebar, "sidebar");
     gtk_widget_set_size_request(sidebar, 180, -1);
 
-    const char *nav_labels[6] = {"⌂  Home", "⊞  Apps", "⚙  Services", "⚡  Boost", "♥  Health", "✦  Tweaks"};
-    for (int i = 0; i < 6; i++) {
+    const char *nav_labels[9] = {
+        "⌂  Home", "⊞  Apps", "⚙  Services", "⚡  Boost", "♥  Health", "✦  Tweaks",
+        "✎  Editor", "♫  Media & YT", "★  Games"
+    };
+    for (int i = 0; i < 9; i++) {
         G.nav_btns[i] = gtk_button_new_with_label(nav_labels[i]);
         gtk_widget_set_halign(G.nav_btns[i], GTK_ALIGN_FILL);
         add_class(G.nav_btns[i], "nav-btn");
@@ -944,6 +1301,9 @@ int main(int argc, char **argv) {
     gtk_stack_add_named(GTK_STACK(G.stack), build_boost_page(), "boost");
     gtk_stack_add_named(GTK_STACK(G.stack), build_health_page(), "health");
     gtk_stack_add_named(GTK_STACK(G.stack), build_tweaks_page(), "tweaks");
+    gtk_stack_add_named(GTK_STACK(G.stack), build_editor_page(), "editor");
+    gtk_stack_add_named(GTK_STACK(G.stack), build_media_page(), "media");
+    gtk_stack_add_named(GTK_STACK(G.stack), build_games_page(), "games");
     gtk_box_pack_start(GTK_BOX(right), G.stack, TRUE, TRUE, 0);
 
     G.toast_lbl = gtk_label_new("");
