@@ -1316,8 +1316,8 @@ bool sysinfo_youtube_play(const char *query_or_url, const char *client_type, boo
         g_yt_pid = pid;
         snprintf(g_yt_now_playing, sizeof(g_yt_now_playing), "%s (%s · %s)",
                  safe, client, audio_only ? "Music" : "Video");
-        snprintf(msg, msg_len, "yt-dlp (%s client) playing %s: %s",
-                 client, audio_only ? "Music ♫" : "Video ▶", safe);
+        snprintf(msg, msg_len, "Playing (%s, %s): %s",
+                 client, audio_only ? "audio" : "video", safe);
         return true;
     }
     snprintf(msg, msg_len, "Failed to launch yt-dlp player");
