@@ -8,9 +8,11 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPropertyAnimation>
@@ -29,8 +31,21 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "icons.h"
 #include "sysinfo.h"
 #include "yt_engine.h"
+
+static QIcon svgIcon(const char *svg) {
+    QPixmap pm;
+    pm.loadFromData(QByteArray(svg), "SVG");
+    return QIcon(pm);
+}
+
+static QPixmap svgPixmap(const char *svg, int sz = 15) {
+    QPixmap pm;
+    pm.loadFromData(QByteArray(svg), "SVG");
+    return pm.isNull() ? pm : pm.scaled(sz, sz, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
 
 static const char *QT_QSS = R"(
 * { font-family: "Inter", "Noto Sans", sans-serif; color: #EEF2FF; }
@@ -110,19 +125,24 @@ public:
         lay->setContentsMargins(16, 0, 14, 0);
         lay->setSpacing(10);
 
-        auto *brand = new QLabel("◆ LinToys Qt");
+        auto *logo = new QLabel();
+        logo->setPixmap(svgPixmap(SVG_LOGO, 15));
+        auto *brand = new QLabel("LinToys");
         brand->setObjectName("Brand");
         telemetry = new QLabel("CPU 0% · RAM 0%");
         telemetry->setObjectName("Telemetry");
-        chevron = new QLabel("▾");
-        chevron->setObjectName("Chevron");
+        chevron = new QLabel();
+        chevron->setPixmap(svgPixmap(SVG_CHEVRON_DOWN, 14));
 
-        closeDot = new QPushButton("×");
+        closeDot = new QPushButton();
+        closeDot->setIcon(svgIcon(SVG_CLOSE));
+        closeDot->setIconSize(QSize(9, 9));
         closeDot->setObjectName("RedCloseDot");
-        closeDot->setToolTip("Close LinToys");
+        closeDot->setToolTip("Close");
         closeDot->setCursor(Qt::PointingHandCursor);
         connect(closeDot, &QPushButton::clicked, this, [cb = std::move(closeCb)]() { cb(); });
 
+        lay->addWidget(logo);
         lay->addWidget(brand);
         lay->addWidget(telemetry);
         lay->addStretch();
@@ -132,7 +152,7 @@ public:
 
     void setExpanded(bool exp) {
         setProperty("expanded", exp ? "true" : "false");
-        chevron->setText(exp ? "▴" : "▾");
+        chevron->setPixmap(svgPixmap(exp ? SVG_CHEVRON_UP : SVG_CHEVRON_DOWN, 14));
         style()->unpolish(this);
         style()->polish(this);
     }
@@ -216,22 +236,17 @@ public:
         sLay->setContentsMargins(10, 14, 10, 14);
         sLay->setSpacing(6);
 
-        const char *navNames[9] = {
-            "⌂  Home", "⊞  Apps", "⚙  Services", "⚡  Boost", "♥  Health", "✦  Tweaks",
-            "✎  Editor", "♫  Media & YT", "★  Games"
-        };
+        const char *navNames[9] = {"Home", "Apps", "Services", "Boost", "Health", "Tweaks", "Editor", "Media", "Games"};
+        const char *navSvgs[9] = {SVG_HOME, SVG_APPS, SVG_SERVICES, SVG_BOOST, SVG_HEALTH, SVG_TWEAKS, SVG_EDITOR, SVG_MEDIA, SVG_GAMES};
         for (int i = 0; i < 9; i++) {
-            navBtns_[i] = new QPushButton(navNames[i]);
+            navBtns_[i] = new QPushButton(svgIcon(navSvgs[i]), navNames[i]);
+            navBtns_[i]->setIconSize(QSize(15, 15));
             navBtns_[i]->setObjectName("NavBtn");
             navBtns_[i]->setCursor(Qt::PointingHandCursor);
             connect(navBtns_[i], &QPushButton::clicked, this, [this, i]() { selectTab(i); });
             sLay->addWidget(navBtns_[i]);
         }
         sLay->addStretch();
-        auto *hint = new QLabel("Click island to collapse\nRed circle to exit");
-        hint->setObjectName("CardSub");
-        hint->setAlignment(Qt::AlignCenter);
-        sLay->addWidget(hint);
         pLay->addWidget(side);
 
         auto *right = new QVBoxLayout();
@@ -317,16 +332,10 @@ private:
         }
     }
 
-    QWidget *makeHeader(const char *t, const char *s) {
-        auto *w = new QWidget();
-        auto *l = new QVBoxLayout(w);
-        l->setContentsMargins(0, 0, 0, 0);
-        l->setSpacing(2);
+    QWidget *makeHeader(const char *t, const char *s = nullptr) {
+        (void)s;
         auto *tl = new QLabel(t); tl->setObjectName("PageTitle");
-        auto *sl = new QLabel(s); sl->setObjectName("PageSub");
-        l->addWidget(tl);
-        l->addWidget(sl);
-        return w;
+        return tl;
     }
 
     QFrame *makeMetric(const char *title, QLabel **val, QLabel **sub, QProgressBar **bar) {
@@ -748,14 +757,14 @@ private:
 
         auto *yc = new QFrame(); yc->setObjectName("Card");
         auto *yl = new QVBoxLayout(yc);
-        auto *yt = new QLabel("YouTube Discovery Engine (Home Feed, Search, Recommended & yt-dlp Player)"); yt->setObjectName("CardTitle");
+        auto *yt = new QLabel("YouTube"); yt->setObjectName("CardTitle");
         auto *yr1 = new QHBoxLayout();
-        auto *yUrl = new QLineEdit(); yUrl->setPlaceholderText("YouTube URL, Video ID, or search (e.g. lofi hip hop)...");
+        auto *yUrl = new QLineEdit(); yUrl->setPlaceholderText("Search or URL");
         auto *yCli = new QComboBox(); yCli->addItems({"android", "ios", "web"});
         yr1->addWidget(yUrl, 1); yr1->addWidget(yCli);
 
         auto *yTable = new QTableWidget(0, 3);
-        yTable->setHorizontalHeaderLabels({"Video Title", "Channel", "Duration"});
+        yTable->setHorizontalHeaderLabels({"Title", "Channel", "Duration"});
         yTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
         yTable->setSelectionBehavior(QAbstractItemView::SelectRows);
         yTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -775,12 +784,12 @@ private:
         };
 
         auto *yr2 = new QHBoxLayout();
-        auto *bSrc = new QPushButton("🔍 Search"); bSrc->setObjectName("PrimaryBtn");
-        auto *bHom = new QPushButton("🏠 Home Feed"); bHom->setObjectName("SecondaryBtn");
-        auto *bRec = new QPushButton("✨ Recommended"); bRec->setObjectName("SecondaryBtn");
-        auto *bVid = new QPushButton("▶ Video"); bVid->setObjectName("PrimaryBtn");
-        auto *bAud = new QPushButton("♫ Music"); bAud->setObjectName("SecondaryBtn");
-        auto *bStp = new QPushButton("■ Stop"); bStp->setObjectName("DangerBtn");
+        auto *bSrc = new QPushButton(svgIcon(SVG_SEARCH), "Search"); bSrc->setObjectName("PrimaryBtn");
+        auto *bHom = new QPushButton(svgIcon(SVG_HOME), "Home"); bHom->setObjectName("SecondaryBtn");
+        auto *bRec = new QPushButton(svgIcon(SVG_RELATED), "Related"); bRec->setObjectName("SecondaryBtn");
+        auto *bVid = new QPushButton(svgIcon(SVG_MEDIA), "Video"); bVid->setObjectName("PrimaryBtn");
+        auto *bAud = new QPushButton(svgIcon(SVG_MUSIC), "Music"); bAud->setObjectName("SecondaryBtn");
+        auto *bStp = new QPushButton(svgIcon(SVG_STOP), "Stop"); bStp->setObjectName("DangerBtn");
 
         connect(bSrc, &QPushButton::clicked, this, [this, yUrl, ytItems, ytCount, fillTable]() {
             QString q = yUrl->text().trimmed();
@@ -854,7 +863,7 @@ private:
             connect(b, &QPushButton::clicked, this, [i, board, over, btns, tStat, checkWin]() {
                 if (*over || (*board)[i]) return;
                 (*board)[i] = 'X'; (*btns)[i]->setText("X");
-                if (checkWin() == 'X') { *over = true; tStat->setText("You Win! 🎉"); return; }
+                if (checkWin() == 'X') { *over = true; tStat->setText("You Win"); return; }
                 int empty[9], ec = 0;
                 for (int k = 0; k < 9; k++) if (!(*board)[k]) empty[ec++] = k;
                 if (ec == 0) { *over = true; tStat->setText("Draw!"); return; }
@@ -890,7 +899,7 @@ private:
                 gStat->setText(QString("Correct! %1 in %2 tries! New number ready.").arg(v).arg(*tries));
                 *target = QRandomGenerator::global()->bounded(1, 101); *tries = 0;
             } else {
-                gStat->setText(v < *target ? QString("Too LOW ↑ (Tries: %1)").arg(*tries) : QString("Too HIGH ↓ (Tries: %1)").arg(*tries));
+                gStat->setText(v < *target ? QString("Higher (Tries: %1)").arg(*tries) : QString("Lower (Tries: %1)").arg(*tries));
             }
         });
         auto *gr = new QHBoxLayout(); gr->addWidget(gEd, 1); gr->addWidget(gBtn);
@@ -906,17 +915,17 @@ private:
         auto *rTimer = new QElapsedTimer();
         auto *rDelay = new QTimer(this); rDelay->setSingleShot(true);
         connect(rDelay, &QTimer::timeout, this, [rState, rTimer, rBtn, rStat]() {
-            *rState = 2; rTimer->start(); rBtn->setText("CLICK NOW! 🟢"); rStat->setText("GO! Click immediately!");
+            *rState = 2; rTimer->start(); rBtn->setText("CLICK NOW"); rStat->setText("GO");
         });
         connect(rBtn, &QPushButton::clicked, this, [rState, rTimer, rDelay, rBtn, rStat]() {
             if (*rState == 0) {
-                *rState = 1; rBtn->setText("Wait for Green..."); rStat->setText("Hold steady...");
+                *rState = 1; rBtn->setText("Wait..."); rStat->setText("Ready...");
                 rDelay->start(QRandomGenerator::global()->bounded(1200, 3000));
             } else if (*rState == 1) {
-                rDelay->stop(); *rState = 0; rBtn->setText("Start Reaction Test"); rStat->setText("Too early! Try again.");
+                rDelay->stop(); *rState = 0; rBtn->setText("Start"); rStat->setText("Too early");
             } else {
-                qint64 ms = rTimer->elapsed(); *rState = 0; rBtn->setText("Test Again");
-                rStat->setText(QString("Reaction Time: %1 ms ⚡").arg(ms));
+                qint64 ms = rTimer->elapsed(); *rState = 0; rBtn->setText("Retry");
+                rStat->setText(QString("%1 ms").arg(ms));
             }
         });
         rl->addWidget(rStat, 1); rl->addWidget(rBtn);
@@ -942,9 +951,9 @@ private:
         diskVal_->setText(QString("%1%").arg(int(st.disk_percent)));
         diskBar_->setValue(int(st.disk_percent));
         diskSub_->setText(QString("%1 / %2 GB").arg(st.disk_used_gb, 0, 'f', 1).arg(st.disk_total_gb, 0, 'f', 1));
-        netVal_->setText(QString("↓ %1 KB/s").arg(int(st.net_rx_kbs)));
+        netVal_->setText(QString("RX %1 KB/s").arg(int(st.net_rx_kbs)));
         netBar_->setValue(std::min(100, int((st.net_rx_kbs + st.net_tx_kbs) / 20.0)));
-        netSub_->setText(QString("↑ %1 KB/s").arg(int(st.net_tx_kbs)));
+        netSub_->setText(QString("TX %1 KB/s").arg(int(st.net_tx_kbs)));
 
         specLbl_[0]->setText(st.os_name);
         specLbl_[1]->setText(st.kernel);
