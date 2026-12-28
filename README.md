@@ -7,26 +7,15 @@
 - **Click the Dynamic Island**: Smoothly expands/collapses the full 6-section Wintoys-style Linux control center.
 - **Click the Red Circle (`#FF3B30`) on the Dynamic Island**: Immediately closes LinToys cleanly.
 
+## Full Wintoys Feature Parity (All 6 Sections)
+1. **Home** — Dynamic **Health Score (0–100)**, live CPU/RAM/Swap/Disk/Network telemetry, GPU detection (`lspci`), OS/Kernel/Desktop/IP/Uptime/Battery specs, DNS Flush, Drop RAM Caches, and Update Check.
+2. **Apps** — Search, launch, and uninstall Linux apps (System, User, Flatpak, Snap).
+3. **Services** — Inspect `systemd` units, filter **"Optional only"** background services, and Start / Restart / Stop / **Enable Boot / Disable Boot**.
+4. **Boost** — **Ultimate Performance** power plans (`powerprofilesctl`), **CPU Governor** (`powersave` / `schedutil` / `performance`), **GameMode** status, **Virtual Memory** (`vm.swappiness` & `vm.vfs_cache_pressure`), and Startup Apps (`~/.config/autostart`).
+5. **Health** — User Trash & Thumbnail Cache cleaner, **Verify Packages (Linux SFC)** (`rpm`/`dpkg`/`pacman`), **SSD TRIM (`fstrim`)**, **Journald Log Vacuum**, **Package Cache Clean**, **Rebuild Icon & Thumbnail Cache**, **Check System Updates**, and failed `systemd` unit scanner.
+6. **Tweaks** — Dark Mode, Clock Seconds, Animations, **Hot Corners**, **Flat Mouse Acceleration (Gaming)**, **Show Hidden Files**, **Recent Files & Crash Telemetry Privacy**, Firewall status, and **Configuration Profiles (Export / Restore)**.
+
 ## Two Native Frontends (Same Pure C Core)
-- **`lintoys`** (`make` / `make gtk`): 100% Pure C + GTK3 (`src/main.c` + `src/sysinfo.c`).
-- **`lintoys-qt`** (`make qt`): Native Qt6 Widgets frontend (`src/main_qt.cpp` + `src/sysinfo.c`) for KDE Plasma & Qt desktops.
-
-## Features (All 6 Wintoys Sections)
-1. **Home** — Live CPU, RAM/Swap, Root Storage, Network I/O, OS/Kernel/Desktop/CPU/IP/Uptime/Battery overview, and quick DNS flush.
-2. **Apps** — Browse, search, and launch installed Linux applications (System, User, Flatpak, Snap).
-3. **Services** — Inspect `systemd` units and Start / Restart / Stop services (with `pkexec` elevation).
-4. **Boost** — Switch power profiles (`powerprofilesctl`), tune `vm.swappiness`, and toggle `~/.config/autostart` startup apps.
-5. **Health** — Measure and clear User Trash & Thumbnail Cache, flush DNS (`resolvectl`), and check failed `systemd` units.
-6. **Tweaks** — GNOME/GTK dark mode, clock seconds, animations, recent files privacy (`gsettings`), and firewall status (`firewalld`/`ufw`).
-
-## Build & Run
-
-### Dependencies
-- **Fedora / RHEL**: `sudo dnf install gcc gcc-c++ make pkgconf-pkg-config gtk3-devel qt6-qtbase-devel`
-- **Ubuntu / Debian**: `sudo apt install build-essential pkg-config libgtk-3-dev qt6-base-dev`
-- **Arch Linux**: `sudo pacman -S base-devel pkgconf gtk3 qt6-base`
-
-### Compile
 ```bash
 # Pure C + GTK3
 make
@@ -36,12 +25,12 @@ make
 make qt
 ./lintoys-qt
 
-# Or compile both at once
+# Compile both
 make both
 ```
 
 ## Companion Project
-Looking for Android? Check out **AndToys** (100% Pure Java).
+Looking for Android? Check out **AndToys** (100% Pure Java): https://github.com/arcakdenizmete/AndToys
 
 ## License
 MIT
