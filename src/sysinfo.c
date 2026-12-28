@@ -1178,80 +1178,148 @@ bool sysinfo_toggle_mute(char *msg, size_t msg_len) {
     return false;
 }
 
-/* ==================== YouTube Client Emulation ==================== */
+/* ==================== YouTube Client Emulation (Real yt-dlp) ==================== */
 
 static pid_t g_yt_pid = -1;
+static char g_yt_now_playing[256] = "Idle";
 
-static void sanitize_url(const char *in, char *out, size_t out_len) {
+static void sanitize_yt_input(const char *in, char *out, size_t out_len) {
     size_t j = 0;
     for (size_t i = 0; in && in[i] && j + 1 < out_len; i++) {
-        char c = in[i];
-        if (isalnum((unsigned char)c) || c == ':' || c == '/' || c == '.' || c == '-' || c == '_' || c == '?' || c == '=' || c == '&') {
-            out[j++] = c;
+        unsigned char c = (unsigned char)in[i];
+        /* Strip shell-dangerous metacharacters while allowing URLs and search spaces */
+        if (c == '\'' || c == '"' || c == '`' || c == '$' || c == ';' || c == '|' || c == '\n' || c == '\r') {
+            continue;
         }
+        out[j++] = (char)c;
     }
     out[j] = '\0';
 }
 
+static bool find_ytdlp(char *out, size_t out_len) {
+    if (has_binary("yt-dlp")) {
+        snprintf(out, out_len, "yt-dlp");
+        return true;
+    }
+    const char *home = getenv("HOME");
+    if (home) {
+        char local_bin[512];
+        snprintf(local_bin, sizeof(local_bin), "%s/.local/bin/yt-dlp", home);
+        if (access(local_bin, X_OK) == 0) {
+            snprintf(out, out_len, "%s", local_bin);
+            return true;
+        }
+    }
+    return false;
+}
+
+void sysinfo_youtube_now_playing(char *out, size_t out_len) {
+    snprintf(out, out_len, "%s", g_yt_now_playing);
+}
+
 void sysinfo_youtube_stop(char *msg, size_t msg_len) {
     if (g_yt_pid > 0) {
-        char cmd[64];
-        snprintf(cmd, sizeof(cmd), "pkill -P %d >/dev/null 2>&1; kill %d >/dev/null 2>&1", (int)g_yt_pid, (int)g_yt_pid);
+        char cmd[96];
+        snprintf(cmd, sizeof(cmd), "pkill -TERM -P %d >/dev/null 2>&1; kill -TERM %d >/dev/null 2>&1",
+                 (int)g_yt_pid, (int)g_yt_pid);
         (void)system(cmd);
         g_yt_pid = -1;
+        snprintf(g_yt_now_playing, sizeof(g_yt_now_playing), "Stopped");
         snprintf(msg, msg_len, "Stopped YouTube playback");
     } else {
+        snprintf(g_yt_now_playing, sizeof(g_yt_now_playing), "Idle");
         snprintf(msg, msg_len, "No active YouTube player process");
     }
 }
 
-bool sysinfo_youtube_play(const char *url, const char *client_type, bool audio_only, char *msg, size_t msg_len) {
-    char safe_url[512];
-    sanitize_url(url, safe_url, sizeof(safe_url));
-    if (!safe_url[0]) {
-        snprintf(msg, msg_len, "Enter a valid YouTube URL or video ID");
+bool sysinfo_youtube_play(const char *query_or_url, const char *client_type, bool audio_only, char *msg, size_t msg_len) {
+    char safe[512];
+    sanitize_yt_input(query_or_url, safe, sizeof(safe));
+    trim_newline(safe);
+    if (!safe[0]) {
+        snprintf(msg, msg_len, "Enter a YouTube URL, Video ID, or song/video name");
         return false;
     }
-    char full_url[600];
-    if (strncmp(safe_url, "http://", 7) == 0 || strncmp(safe_url, "https://", 8) == 0) {
-        snprintf(full_url, sizeof(full_url), "%s", safe_url);
+
+    char ytdlp[512];
+    if (!find_ytdlp(ytdlp, sizeof(ytdlp))) {
+        snprintf(msg, msg_len, "yt-dlp not found (install via pip/dnf/apt)");
+        return false;
+    }
+
+    /* Accept URL, 11-char video ID, or natural search query (ytsearch1:...) */
+    char target[600];
+    if (strncmp(safe, "http://", 7) == 0 || strncmp(safe, "https://", 8) == 0) {
+        snprintf(target, sizeof(target), "%s", safe);
+    } else if (strlen(safe) == 11 && strchr(safe, ' ') == NULL) {
+        snprintf(target, sizeof(target), "https://www.youtube.com/watch?v=%s", safe);
     } else {
-        snprintf(full_url, sizeof(full_url), "https://www.youtube.com/watch?v=%s", safe_url);
+        snprintf(target, sizeof(target), "ytsearch1:%s", safe);
     }
 
     const char *client = (client_type && *client_type) ? client_type : "android";
     char dummy[64];
     if (g_yt_pid > 0) sysinfo_youtube_stop(dummy, sizeof(dummy));
 
-    /* Build playback pipeline emulating selected YouTube InnerTube client */
-    char cmd[1200];
-    if (has_binary("mpv")) {
-        snprintf(cmd, sizeof(cmd),
-                 "mpv %s --ytdl-raw-options=extractor-args=youtube:player_client=%s '%s' >/dev/null 2>&1",
-                 audio_only ? "--no-video" : "", client, full_url);
-    } else if (has_binary("yt-dlp") && has_binary("ffplay")) {
-        snprintf(cmd, sizeof(cmd),
-                 "yt-dlp --extractor-args 'youtube:player_client=%s' -f '%s' -o - '%s' 2>/dev/null | ffplay %s -autoexit - >/dev/null 2>&1",
-                 client, audio_only ? "bestaudio" : "best", full_url, audio_only ? "-nodisp" : "");
-    } else if (has_binary("vlc")) {
-        snprintf(cmd, sizeof(cmd), "vlc %s '%s' >/dev/null 2>&1", audio_only ? "--no-video" : "", full_url);
-    } else if (has_binary("xdg-open")) {
-        snprintf(cmd, sizeof(cmd), "xdg-open '%s' >/dev/null 2>&1", full_url);
+    /* Resolve real title + direct stream URL via yt-dlp in background player wrapper */
+    const char *fmt = audio_only
+        ? "bestaudio[ext=m4a]/bestaudio/best"
+        : "best[acodec!=none][vcodec!=none][ext=mp4]/best[acodec!=none][vcodec!=none]/best";
+
+    char player_cmd[2048];
+    if (audio_only) {
+        if (has_binary("ffplay")) {
+            snprintf(player_cmd, sizeof(player_cmd),
+                     "URL=$('%s' --no-playlist --extractor-args 'youtube:player_client=%s' -f '%s' -g '%s' 2>/dev/null | head -n 1); "
+                     "[ -n \"$URL\" ] && exec ffplay -nodisp -autoexit -vn -loglevel quiet \"$URL\"",
+                     ytdlp, client, fmt, target);
+        } else if (has_binary("mpv")) {
+            snprintf(player_cmd, sizeof(player_cmd),
+                     "exec mpv --no-video --ytdl-raw-options=extractor-args=youtube:player_client=%s '%s' >/dev/null 2>&1",
+                     client, target);
+        } else if (has_binary("vlc")) {
+            snprintf(player_cmd, sizeof(player_cmd),
+                     "URL=$('%s' --no-playlist --extractor-args 'youtube:player_client=%s' -f '%s' -g '%s' 2>/dev/null | head -n 1); "
+                     "[ -n \"$URL\" ] && exec vlc --intf dummy --no-video --play-and-exit \"$URL\" >/dev/null 2>&1",
+                     ytdlp, client, fmt, target);
+        } else {
+            snprintf(msg, msg_len, "Install ffplay, mpv, or vlc for audio playback");
+            return false;
+        }
     } else {
-        snprintf(msg, msg_len, "Install mpv or yt-dlp + ffplay for direct YouTube client playback");
-        return false;
+        if (has_binary("mpv")) {
+            snprintf(player_cmd, sizeof(player_cmd),
+                     "exec mpv --ytdl-raw-options=extractor-args=youtube:player_client=%s '%s' >/dev/null 2>&1",
+                     client, target);
+        } else if (has_binary("vlc")) {
+            snprintf(player_cmd, sizeof(player_cmd),
+                     "URL=$('%s' --no-playlist --extractor-args 'youtube:player_client=%s' -f '%s' -g '%s' 2>/dev/null | head -n 1); "
+                     "[ -n \"$URL\" ] && exec vlc --play-and-exit \"$URL\" >/dev/null 2>&1",
+                     ytdlp, client, fmt, target);
+        } else if (has_binary("ffplay")) {
+            snprintf(player_cmd, sizeof(player_cmd),
+                     "URL=$('%s' --no-playlist --extractor-args 'youtube:player_client=%s' -f '%s' -g '%s' 2>/dev/null | head -n 1); "
+                     "[ -n \"$URL\" ] && exec ffplay -autoexit -window_title 'LinToys YouTube Player' -loglevel quiet \"$URL\"",
+                     ytdlp, client, fmt, target);
+        } else {
+            snprintf(msg, msg_len, "Install mpv, vlc, or ffplay for video playback");
+            return false;
+        }
     }
 
     pid_t pid = fork();
     if (pid == 0) {
         setsid();
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        execl("/bin/sh", "sh", "-c", player_cmd, (char *)NULL);
         _exit(127);
     } else if (pid > 0) {
         g_yt_pid = pid;
-        snprintf(msg, msg_len, "YouTube (%s client) started in %s mode", client, audio_only ? "Audio-Only" : "Video");
+        snprintf(g_yt_now_playing, sizeof(g_yt_now_playing), "%s (%s · %s)",
+                 safe, client, audio_only ? "Music" : "Video");
+        snprintf(msg, msg_len, "yt-dlp (%s client) playing %s: %s",
+                 client, audio_only ? "Music ♫" : "Video ▶", safe);
         return true;
     }
-    snprintf(msg, msg_len, "Failed to start YouTube playback");
+    snprintf(msg, msg_len, "Failed to launch yt-dlp player");
     return false;
 }
