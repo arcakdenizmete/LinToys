@@ -27,6 +27,7 @@ static bool g_has_prev_net = false;
 
 static char g_os_name[128] = "Linux";
 static char g_cpu_model[128] = "Unknown CPU";
+static char g_gpu_model[128] = "Integrated / Standard GPU";
 static char g_kernel[64] = "Unknown";
 static char g_desktop[64] = "Linux";
 static char g_hostname[64] = "localhost";
@@ -92,9 +93,23 @@ static void read_static_cpu(void) {
     }
 }
 
+static void read_static_gpu(void) {
+    if (!has_binary("lspci")) return;
+    FILE *p = popen("lspci 2>/dev/null | grep -iE 'vga|3d|display' | head -n 1", "r");
+    if (!p) return;
+    char line[256] = {0};
+    if (fgets(line, sizeof(line), p)) {
+        trim_newline(line);
+        char *c = strstr(line, ": ");
+        snprintf(g_gpu_model, sizeof(g_gpu_model), "%s", c ? (c + 2) : line);
+    }
+    pclose(p);
+}
+
 void sysinfo_init(void) {
     read_static_os();
     read_static_cpu();
+    read_static_gpu();
 
     struct utsname uts;
     if (uname(&uts) == 0) {
@@ -312,6 +327,7 @@ void sysinfo_snapshot(SystemStats *out) {
     out->cpu_percent = read_cpu_percent();
     out->cpu_cores = g_cpu_cores;
     snprintf(out->cpu_model, sizeof(out->cpu_model), "%s", g_cpu_model);
+    snprintf(out->gpu_model, sizeof(out->gpu_model), "%s", g_gpu_model);
     out->has_temp = read_cpu_temp(&out->cpu_temp_c);
     read_memory(out);
     read_disk(out);
@@ -323,6 +339,18 @@ void sysinfo_snapshot(SystemStats *out) {
     snprintf(out->hostname, sizeof(out->hostname), "%s", g_hostname);
     read_ip(out->ip_address, sizeof(out->ip_address));
     read_battery(out);
+
+    /* Wintoys-style Performance/Health Score (0-100) */
+    int score = 100;
+    if (out->cpu_percent > 80.0) score -= 20;
+    else if (out->cpu_percent > 50.0) score -= 10;
+    if (out->ram_percent > 85.0) score -= 25;
+    else if (out->ram_percent > 65.0) score -= 10;
+    if (out->disk_percent > 90.0) score -= 20;
+    else if (out->disk_percent > 80.0) score -= 10;
+    if (out->has_temp && out->cpu_temp_c > 85.0) score -= 15;
+    if (score < 10) score = 10;
+    out->health_score = score;
 }
 
 static bool app_exists(const AppEntry *arr, int count, const char *name) {
@@ -358,19 +386,12 @@ static void scan_desktop_dir(const char *dir_path, const char *source, AppEntry 
                 continue;
             }
             if (!in_entry) continue;
-            if (strncmp(line, "Name=", 5) == 0 && !name[0]) {
-                snprintf(name, sizeof(name), "%s", line + 5);
-            } else if (strncmp(line, "Exec=", 5) == 0 && !exec_cmd[0]) {
-                snprintf(exec_cmd, sizeof(exec_cmd), "%s", line + 5);
-            } else if (strncmp(line, "Comment=", 8) == 0 && !comment[0]) {
-                snprintf(comment, sizeof(comment), "%s", line + 8);
-            } else if (strcmp(line, "NoDisplay=true") == 0) {
-                no_display = true;
-            } else if (strcmp(line, "Hidden=true") == 0) {
-                hidden = true;
-            } else if (strncmp(line, "Type=", 5) == 0 && strcmp(line + 5, "Application") != 0) {
-                is_app = false;
-            }
+            if (strncmp(line, "Name=", 5) == 0 && !name[0]) snprintf(name, sizeof(name), "%s", line + 5);
+            else if (strncmp(line, "Exec=", 5) == 0 && !exec_cmd[0]) snprintf(exec_cmd, sizeof(exec_cmd), "%s", line + 5);
+            else if (strncmp(line, "Comment=", 8) == 0 && !comment[0]) snprintf(comment, sizeof(comment), "%s", line + 8);
+            else if (strcmp(line, "NoDisplay=true") == 0) no_display = true;
+            else if (strcmp(line, "Hidden=true") == 0) hidden = true;
+            else if (strncmp(line, "Type=", 5) == 0 && strcmp(line + 5, "Application") != 0) is_app = false;
         }
         fclose(f);
         if (!is_app || no_display || hidden || !name[0] || !exec_cmd[0]) continue;
@@ -379,6 +400,7 @@ static void scan_desktop_dir(const char *dir_path, const char *source, AppEntry 
         snprintf(out[*count].exec_cmd, sizeof(out[*count].exec_cmd), "%s", exec_cmd);
         snprintf(out[*count].comment, sizeof(out[*count].comment), "%s", comment);
         snprintf(out[*count].source, sizeof(out[*count].source), "%s", source);
+        snprintf(out[*count].desktop_path, sizeof(out[*count].desktop_path), "%s", full);
         (*count)++;
     }
     closedir(d);
@@ -433,6 +455,46 @@ bool sysinfo_launch_app(const char *exec_cmd, char *msg, size_t msg_len) {
     return false;
 }
 
+bool sysinfo_uninstall_app(const AppEntry *app, char *msg, size_t msg_len) {
+    if (!app) return false;
+    if (strcmp(app->source, "User") == 0 && app->desktop_path[0]) {
+        if (unlink(app->desktop_path) == 0) {
+            snprintf(msg, msg_len, "Removed user shortcut for %s", app->name);
+            return true;
+        }
+        snprintf(msg, msg_len, "Could not remove %s", app->desktop_path);
+        return false;
+    }
+    if (strcmp(app->source, "Flatpak") == 0 && has_binary("flatpak")) {
+        const char *base = strrchr(app->desktop_path, '/');
+        if (base) {
+            char id[128];
+            snprintf(id, sizeof(id), "%s", base + 1);
+            char *dot = strstr(id, ".desktop");
+            if (dot) *dot = '\0';
+            char cmd[256];
+            snprintf(cmd, sizeof(cmd), "flatpak uninstall -y '%s' >/dev/null 2>&1", id);
+            if (system(cmd) == 0) {
+                snprintf(msg, msg_len, "Uninstalled Flatpak %s", app->name);
+                return true;
+            }
+        }
+    }
+    snprintf(msg, msg_len, "Use your package manager to remove system package: %s", app->name);
+    return false;
+}
+
+static bool is_optional_service(const char *unit) {
+    static const char *OPTIONAL[] = {
+        "cups", "bluetooth", "avahi", "ModemManager", "geoclue", "tracker",
+        "apport", "whoopsie", "snapd", "abrt", "packagekit", "fwupd", "colord", NULL
+    };
+    for (int i = 0; OPTIONAL[i]; i++) {
+        if (strcasestr(unit, OPTIONAL[i])) return true;
+    }
+    return false;
+}
+
 int sysinfo_list_services(ServiceEntry *out, int max_count) {
     FILE *p = popen("systemctl list-units --type=service --all --no-pager --no-legend 2>/dev/null", "r");
     if (!p) return 0;
@@ -451,6 +513,7 @@ int sysinfo_list_services(ServiceEntry *out, int max_count) {
             snprintf(out[count].active, sizeof(out[count].active), "%s", active);
             snprintf(out[count].sub, sizeof(out[count].sub), "%s", sub);
             snprintf(out[count].description, sizeof(out[count].description), "%s", desc);
+            out[count].is_optional = is_optional_service(unit);
             count++;
         }
     }
@@ -460,7 +523,8 @@ int sysinfo_list_services(ServiceEntry *out, int max_count) {
 
 bool sysinfo_control_service(const char *unit, const char *action, char *msg, size_t msg_len) {
     if (!unit || !action) return false;
-    if (strcmp(action, "start") != 0 && strcmp(action, "stop") != 0 && strcmp(action, "restart") != 0) {
+    if (strcmp(action, "start") != 0 && strcmp(action, "stop") != 0 && strcmp(action, "restart") != 0
+        && strcmp(action, "enable") != 0 && strcmp(action, "disable") != 0) {
         snprintf(msg, msg_len, "Unsupported service action");
         return false;
     }
@@ -470,8 +534,7 @@ bool sysinfo_control_service(const char *unit, const char *action, char *msg, si
     } else {
         snprintf(cmd, sizeof(cmd), "systemctl %s '%s' 2>&1", action, unit);
     }
-    int rc = system(cmd);
-    if (rc == 0) {
+    if (system(cmd) == 0) {
         snprintf(msg, msg_len, "Service %s: %s succeeded", unit, action);
         return true;
     }
@@ -507,6 +570,30 @@ bool sysinfo_set_power_profile(const char *profile, char *msg, size_t msg_len) {
     return false;
 }
 
+void sysinfo_get_cpu_governor(char *out, size_t out_len) {
+    snprintf(out, out_len, "unknown");
+    FILE *f = fopen("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "r");
+    if (!f) return;
+    if (fgets(out, (int)out_len, f)) trim_newline(out);
+    fclose(f);
+}
+
+bool sysinfo_set_cpu_governor(const char *gov, char *msg, size_t msg_len) {
+    if (strcmp(gov, "performance") != 0 && strcmp(gov, "powersave") != 0 && strcmp(gov, "schedutil") != 0) {
+        snprintf(msg, msg_len, "Invalid CPU governor");
+        return false;
+    }
+    char cmd[256];
+    const char *elev = has_binary("pkexec") ? "pkexec " : "";
+    snprintf(cmd, sizeof(cmd), "%ssh -c 'for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo %s > \"$g\"; done' >/dev/null 2>&1", elev, gov);
+    if (system(cmd) == 0) {
+        snprintf(msg, msg_len, "CPU governor set to %s", gov);
+        return true;
+    }
+    snprintf(msg, msg_len, "Failed to set CPU governor (requires permission)");
+    return false;
+}
+
 int sysinfo_get_swappiness(void) {
     FILE *f = fopen("/proc/sys/vm/swappiness", "r");
     if (!f) return 60;
@@ -520,17 +607,39 @@ bool sysinfo_set_swappiness(int value, char *msg, size_t msg_len) {
     if (value < 0) value = 0;
     if (value > 100) value = 100;
     char cmd[160];
-    if (has_binary("pkexec")) {
-        snprintf(cmd, sizeof(cmd), "pkexec sysctl -w vm.swappiness=%d >/dev/null 2>&1", value);
-    } else {
-        snprintf(cmd, sizeof(cmd), "sysctl -w vm.swappiness=%d >/dev/null 2>&1", value);
-    }
+    snprintf(cmd, sizeof(cmd), "%ssysctl -w vm.swappiness=%d >/dev/null 2>&1", has_binary("pkexec") ? "pkexec " : "", value);
     if (system(cmd) == 0) {
         snprintf(msg, msg_len, "vm.swappiness set to %d", value);
         return true;
     }
     snprintf(msg, msg_len, "Failed to update vm.swappiness");
     return false;
+}
+
+int sysinfo_get_vfs_cache_pressure(void) {
+    FILE *f = fopen("/proc/sys/vm/vfs_cache_pressure", "r");
+    if (!f) return 100;
+    int val = 100;
+    if (fscanf(f, "%d", &val) != 1) val = 100;
+    fclose(f);
+    return val;
+}
+
+bool sysinfo_set_vfs_cache_pressure(int value, char *msg, size_t msg_len) {
+    if (value < 10) value = 10;
+    if (value > 200) value = 200;
+    char cmd[160];
+    snprintf(cmd, sizeof(cmd), "%ssysctl -w vm.vfs_cache_pressure=%d >/dev/null 2>&1", has_binary("pkexec") ? "pkexec " : "", value);
+    if (system(cmd) == 0) {
+        snprintf(msg, msg_len, "vm.vfs_cache_pressure set to %d", value);
+        return true;
+    }
+    snprintf(msg, msg_len, "Failed to update vm.vfs_cache_pressure");
+    return false;
+}
+
+bool sysinfo_gamemode_available(void) {
+    return has_binary("gamemoderun") || has_binary("gamemoded");
 }
 
 int sysinfo_list_startup(StartupEntry *out, int max_count) {
@@ -667,6 +776,122 @@ bool sysinfo_clear_dir(const char *dir_path, char *msg, size_t msg_len) {
     return true;
 }
 
+bool sysinfo_vacuum_journal(char *msg, size_t msg_len) {
+    char cmd[160];
+    snprintf(cmd, sizeof(cmd), "%sjournalctl --vacuum-time=7d >/dev/null 2>&1", has_binary("pkexec") ? "pkexec " : "");
+    if (system(cmd) == 0) {
+        snprintf(msg, msg_len, "Systemd journal logs vacuumed (kept last 7 days)");
+        return true;
+    }
+    snprintf(msg, msg_len, "Journal vacuum failed (requires authorization)");
+    return false;
+}
+
+bool sysinfo_clean_pkg_cache(char *msg, size_t msg_len) {
+    const char *elev = has_binary("pkexec") ? "pkexec " : "";
+    char cmd[160] = {0};
+    if (has_binary("dnf")) snprintf(cmd, sizeof(cmd), "%sdnf clean all >/dev/null 2>&1", elev);
+    else if (has_binary("apt-get")) snprintf(cmd, sizeof(cmd), "%sapt-get clean >/dev/null 2>&1", elev);
+    else if (has_binary("pacman")) snprintf(cmd, sizeof(cmd), "%spacman -Sc --noconfirm >/dev/null 2>&1", elev);
+    else {
+        snprintf(msg, msg_len, "Supported package manager not found");
+        return false;
+    }
+    if (system(cmd) == 0) {
+        snprintf(msg, msg_len, "Package manager cache cleaned");
+        return true;
+    }
+    snprintf(msg, msg_len, "Package cache clean failed (auth required)");
+    return false;
+}
+
+bool sysinfo_run_fstrim(char *msg, size_t msg_len) {
+    if (!has_binary("fstrim")) {
+        snprintf(msg, msg_len, "fstrim utility not installed");
+        return false;
+    }
+    char cmd[128];
+    snprintf(cmd, sizeof(cmd), "%sfstrim -a >/dev/null 2>&1", has_binary("pkexec") ? "pkexec " : "");
+    if (system(cmd) == 0) {
+        snprintf(msg, msg_len, "SSD TRIM optimization completed");
+        return true;
+    }
+    snprintf(msg, msg_len, "SSD TRIM requires root authorization");
+    return false;
+}
+
+bool sysinfo_check_pkg_integrity(char *msg, size_t msg_len) {
+    if (has_binary("rpm")) {
+        FILE *p = popen("rpm -Va --nofiles 2>/dev/null | wc -l", "r");
+        int issues = 0;
+        if (p) { if (fscanf(p, "%d", &issues) != 1) issues = 0; pclose(p); }
+        snprintf(msg, msg_len, "RPM integrity check: %d dependency issue(s)", issues);
+        return true;
+    }
+    if (has_binary("dpkg")) {
+        FILE *p = popen("dpkg --audit 2>/dev/null | wc -l", "r");
+        int issues = 0;
+        if (p) { if (fscanf(p, "%d", &issues) != 1) issues = 0; pclose(p); }
+        snprintf(msg, msg_len, "DPKG audit: %d broken package line(s)", issues);
+        return true;
+    }
+    if (has_binary("pacman")) {
+        FILE *p = popen("pacman -Qk 2>/dev/null | grep -v '0 missing' | wc -l", "r");
+        int issues = 0;
+        if (p) { if (fscanf(p, "%d", &issues) != 1) issues = 0; pclose(p); }
+        snprintf(msg, msg_len, "Pacman check: %d package(s) with missing files", issues);
+        return true;
+    }
+    snprintf(msg, msg_len, "No supported package verifier found");
+    return false;
+}
+
+bool sysinfo_rebuild_icon_cache(char *msg, size_t msg_len) {
+    const char *home = getenv("HOME");
+    if (home) {
+        char thumb[512];
+        snprintf(thumb, sizeof(thumb), "%s/.cache/thumbnails", home);
+        char tmp[64];
+        sysinfo_clear_dir(thumb, tmp, sizeof(tmp));
+    }
+    if (has_binary("gtk-update-icon-cache")) {
+        (void)system("gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor >/dev/null 2>&1");
+    }
+    snprintf(msg, msg_len, "Icon & thumbnail cache rebuilt");
+    return true;
+}
+
+bool sysinfo_check_updates(char *msg, size_t msg_len) {
+    if (has_binary("dnf")) {
+        FILE *p = popen("dnf check-update -q 2>/dev/null | grep -c '^[a-zA-Z0-9]'", "r");
+        int n = 0;
+        if (p) { if (fscanf(p, "%d", &n) != 1) n = 0; pclose(p); }
+        snprintf(msg, msg_len, "System Updates (dnf): %d package(s) available", n);
+        return true;
+    }
+    if (has_binary("apt")) {
+        FILE *p = popen("apt list --upgradable 2>/dev/null | tail -n +2 | wc -l", "r");
+        int n = 0;
+        if (p) { if (fscanf(p, "%d", &n) != 1) n = 0; pclose(p); }
+        snprintf(msg, msg_len, "System Updates (apt): %d package(s) available", n);
+        return true;
+    }
+    snprintf(msg, msg_len, "Update check requires dnf or apt");
+    return false;
+}
+
+bool sysinfo_drop_ram_caches(char *msg, size_t msg_len) {
+    char cmd[160];
+    snprintf(cmd, sizeof(cmd), "%ssh -c 'sync; echo 3 > /proc/sys/vm/drop_caches' >/dev/null 2>&1",
+             has_binary("pkexec") ? "pkexec " : "");
+    if (system(cmd) == 0) {
+        snprintf(msg, msg_len, "Linux page & slab caches dropped");
+        return true;
+    }
+    snprintf(msg, msg_len, "Dropping RAM caches requires authorization");
+    return false;
+}
+
 bool sysinfo_flush_dns(char *msg, size_t msg_len) {
     if (!has_binary("resolvectl")) {
         snprintf(msg, msg_len, "resolvectl not available");
@@ -751,4 +976,73 @@ void sysinfo_firewall_status(char *out, size_t out_len) {
         }
     }
     snprintf(out, out_len, "Firewall tool not detected");
+}
+
+bool sysinfo_export_profile(char *msg, size_t msg_len) {
+    const char *home = getenv("HOME");
+    if (!home) return false;
+    char dir[512], path[560];
+    snprintf(dir, sizeof(dir), "%s/.config/lintoys", home);
+    mkdir(dir, 0755);
+    snprintf(path, sizeof(path), "%s/profile.conf", dir);
+    FILE *f = fopen(path, "w");
+    if (!f) {
+        snprintf(msg, msg_len, "Could not write profile");
+        return false;
+    }
+    char prof[64];
+    sysinfo_get_power_profile(prof, sizeof(prof));
+    fprintf(f, "power_profile=%s\n", prof);
+    fprintf(f, "swappiness=%d\n", sysinfo_get_swappiness());
+    fprintf(f, "vfs_cache_pressure=%d\n", sysinfo_get_vfs_cache_pressure());
+    const char *keys[][2] = {
+        {"org.gnome.desktop.interface", "color-scheme"},
+        {"org.gnome.desktop.interface", "clock-show-seconds"},
+        {"org.gnome.desktop.interface", "enable-animations"},
+        {"org.gnome.desktop.privacy", "remember-recent-files"},
+        {"org.gnome.desktop.privacy", "report-technical-problems"},
+        {"org.gnome.desktop.interface", "enable-hot-corners"},
+        {"org.gnome.desktop.peripherals.mouse", "accel-profile"},
+    };
+    for (size_t i = 0; i < 7; i++) {
+        char val[64] = {0};
+        if (sysinfo_gsettings_get(keys[i][0], keys[i][1], val, sizeof(val))) {
+            fprintf(f, "gsetting:%s:%s=%s\n", keys[i][0], keys[i][1], val);
+        }
+    }
+    fclose(f);
+    snprintf(msg, msg_len, "Profile exported to ~/.config/lintoys/profile.conf");
+    return true;
+}
+
+bool sysinfo_import_profile(char *msg, size_t msg_len) {
+    const char *home = getenv("HOME");
+    if (!home) return false;
+    char path[560];
+    snprintf(path, sizeof(path), "%s/.config/lintoys/profile.conf", home);
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        snprintf(msg, msg_len, "No saved profile found (~/.config/lintoys/profile.conf)");
+        return false;
+    }
+    char line[256], tmp[128];
+    int applied = 0;
+    while (fgets(line, sizeof(line), f)) {
+        trim_newline(line);
+        if (strncmp(line, "power_profile=", 14) == 0) {
+            if (sysinfo_set_power_profile(line + 14, tmp, sizeof(tmp))) applied++;
+        } else if (strncmp(line, "gsetting:", 9) == 0) {
+            char *schema = line + 9;
+            char *c1 = strchr(schema, ':');
+            char *eq = c1 ? strchr(c1 + 1, '=') : NULL;
+            if (c1 && eq) {
+                *c1 = '\0';
+                *eq = '\0';
+                if (sysinfo_gsettings_set(schema, c1 + 1, eq + 1, tmp, sizeof(tmp))) applied++;
+            }
+        }
+    }
+    fclose(f);
+    snprintf(msg, msg_len, "Profile restored (%d setting(s) applied)", applied);
+    return true;
 }
