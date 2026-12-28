@@ -30,6 +30,7 @@
 #include <cstring>
 
 #include "sysinfo.h"
+#include "yt_engine.h"
 
 static const char *QT_QSS = R"(
 * { font-family: "Inter", "Noto Sans", sans-serif; color: #EEF2FF; }
@@ -747,22 +748,83 @@ private:
 
         auto *yc = new QFrame(); yc->setObjectName("Card");
         auto *yl = new QVBoxLayout(yc);
-        auto *yt = new QLabel("YouTube Client Emulator (InnerTube android / ios / web)"); yt->setObjectName("CardTitle");
+        auto *yt = new QLabel("YouTube Discovery Engine (Home Feed, Search, Recommended & yt-dlp Player)"); yt->setObjectName("CardTitle");
         auto *yr1 = new QHBoxLayout();
         auto *yUrl = new QLineEdit(); yUrl->setPlaceholderText("YouTube URL, Video ID, or search (e.g. lofi hip hop)...");
         auto *yCli = new QComboBox(); yCli->addItems({"android", "ios", "web"});
         yr1->addWidget(yUrl, 1); yr1->addWidget(yCli);
+
+        auto *yTable = new QTableWidget(0, 3);
+        yTable->setHorizontalHeaderLabels({"Video Title", "Channel", "Duration"});
+        yTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+        yTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+        yTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+
+        auto *ytItems = new std::array<YtVideoItem, 16>{};
+        auto *ytCount = new int(0);
+        auto *lastId = new QString();
+        auto *lastTitle = new QString();
+
+        auto fillTable = [yTable, ytItems, ytCount]() {
+            yTable->setRowCount(*ytCount);
+            for (int i = 0; i < *ytCount; i++) {
+                yTable->setItem(i, 0, new QTableWidgetItem(QString::fromUtf8((*ytItems)[i].title)));
+                yTable->setItem(i, 1, new QTableWidgetItem(QString::fromUtf8((*ytItems)[i].channel)));
+                yTable->setItem(i, 2, new QTableWidgetItem(QString::fromUtf8((*ytItems)[i].duration)));
+            }
+        };
+
         auto *yr2 = new QHBoxLayout();
-        auto *bVid = new QPushButton("▶ Watch Video"); bVid->setObjectName("PrimaryBtn");
-        auto *bAud = new QPushButton("♫ Play Audio Only"); bAud->setObjectName("SecondaryBtn");
+        auto *bSrc = new QPushButton("🔍 Search"); bSrc->setObjectName("PrimaryBtn");
+        auto *bHom = new QPushButton("🏠 Home Feed"); bHom->setObjectName("SecondaryBtn");
+        auto *bRec = new QPushButton("✨ Recommended"); bRec->setObjectName("SecondaryBtn");
+        auto *bVid = new QPushButton("▶ Video"); bVid->setObjectName("PrimaryBtn");
+        auto *bAud = new QPushButton("♫ Music"); bAud->setObjectName("SecondaryBtn");
         auto *bStp = new QPushButton("■ Stop"); bStp->setObjectName("DangerBtn");
-        connect(bVid, &QPushButton::clicked, this, [this, yUrl, yCli]() { char m[160]; sysinfo_youtube_play(yUrl->text().toUtf8().constData(), yCli->currentText().toUtf8().constData(), false, m, sizeof(m)); notify(m); });
-        connect(bAud, &QPushButton::clicked, this, [this, yUrl, yCli]() { char m[160]; sysinfo_youtube_play(yUrl->text().toUtf8().constData(), yCli->currentText().toUtf8().constData(), true, m, sizeof(m)); notify(m); });
+
+        connect(bSrc, &QPushButton::clicked, this, [this, yUrl, ytItems, ytCount, fillTable]() {
+            QString q = yUrl->text().trimmed();
+            if (q.isEmpty()) { notify("Enter a search query first."); return; }
+            notify("Searching YouTube..."); QApplication::processEvents();
+            *ytCount = yt_engine_search(q.toUtf8().constData(), ytItems->data(), 12);
+            fillTable();
+            notify(QString("Found %1 video(s)").arg(*ytCount).toUtf8().constData());
+        });
+        connect(bHom, &QPushButton::clicked, this, [this, ytItems, ytCount, fillTable]() {
+            notify("Loading Home Feed..."); QApplication::processEvents();
+            *ytCount = yt_engine_home_feed(ytItems->data(), 12);
+            fillTable();
+            notify(QString("Home Feed loaded (%1 videos)").arg(*ytCount).toUtf8().constData());
+        });
+        connect(bRec, &QPushButton::clicked, this, [this, yTable, ytItems, ytCount, lastId, lastTitle, fillTable]() {
+            int r = yTable->currentRow();
+            QByteArray id = (r >= 0 && r < *ytCount) ? QByteArray((*ytItems)[r].id) : lastId->toUtf8();
+            QByteArray ti = (r >= 0 && r < *ytCount) ? QByteArray((*ytItems)[r].title) : lastTitle->toUtf8();
+            notify("Loading Recommended videos..."); QApplication::processEvents();
+            *ytCount = yt_engine_recommended(id.constData(), ti.constData(), ytItems->data(), 12);
+            fillTable();
+            notify(QString("Loaded %1 recommended video(s)").arg(*ytCount).toUtf8().constData());
+        });
+        auto doPlay = [this, yTable, yUrl, yCli, ytItems, ytCount, lastId, lastTitle](bool audioOnly) {
+            int r = yTable->currentRow();
+            QByteArray target = yUrl->text().toUtf8();
+            if (r >= 0 && r < *ytCount) {
+                target = QByteArray((*ytItems)[r].id);
+                *lastId = QString::fromUtf8((*ytItems)[r].id);
+                *lastTitle = QString::fromUtf8((*ytItems)[r].title);
+            }
+            char m[160];
+            sysinfo_youtube_play(target.constData(), yCli->currentText().toUtf8().constData(), audioOnly, m, sizeof(m));
+            notify(m);
+        };
+        connect(bVid, &QPushButton::clicked, this, [doPlay]() { doPlay(false); });
+        connect(bAud, &QPushButton::clicked, this, [doPlay]() { doPlay(true); });
         connect(bStp, &QPushButton::clicked, this, [this]() { char m[128]; sysinfo_youtube_stop(m, sizeof(m)); notify(m); });
+
+        yr2->addWidget(bSrc); yr2->addWidget(bHom); yr2->addWidget(bRec);
         yr2->addWidget(bVid); yr2->addWidget(bAud); yr2->addWidget(bStp); yr2->addStretch();
-        yl->addWidget(yt); yl->addLayout(yr1); yl->addLayout(yr2);
-        lay->addWidget(yc);
-        lay->addStretch();
+        yl->addWidget(yt); yl->addLayout(yr1); yl->addLayout(yr2); yl->addWidget(yTable, 1);
+        lay->addWidget(yc, 1);
         return p;
     }
 
