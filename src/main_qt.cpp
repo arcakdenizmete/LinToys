@@ -195,7 +195,10 @@ public:
         outer->setContentsMargins(0, 0, 0, 0);
         outer->setSpacing(0);
 
-        island_ = new IslandBar([this]() { toggleMenu(); }, [this]() { qApp->quit(); });
+        island_ = new IslandBar([this]() { toggleMenu(); }, [this]() {
+            char dummy[64]; sysinfo_youtube_stop(dummy, sizeof(dummy));
+            qApp->quit();
+        });
         outer->addWidget(island_);
 
         panel_ = new QFrame();
@@ -746,7 +749,7 @@ private:
         auto *yl = new QVBoxLayout(yc);
         auto *yt = new QLabel("YouTube Client Emulator (InnerTube android / ios / web)"); yt->setObjectName("CardTitle");
         auto *yr1 = new QHBoxLayout();
-        auto *yUrl = new QLineEdit(); yUrl->setPlaceholderText("Paste YouTube URL or Video ID...");
+        auto *yUrl = new QLineEdit(); yUrl->setPlaceholderText("YouTube URL, Video ID, or search (e.g. lofi hip hop)...");
         auto *yCli = new QComboBox(); yCli->addItems({"android", "ios", "web"});
         yr1->addWidget(yUrl, 1); yr1->addWidget(yCli);
         auto *yr2 = new QHBoxLayout();
