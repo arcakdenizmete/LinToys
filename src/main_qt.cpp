@@ -13,6 +13,7 @@
 #include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSlider>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -83,6 +84,7 @@ QPushButton#SecondaryBtn { background: #232736; border: 1px solid rgba(255,255,2
 QPushButton#DangerBtn { background: rgba(239,68,68,0.18); border: 1px solid rgba(239,68,68,0.4); border-radius: 8px; padding: 7px 12px; color: #FCA5A5; font-weight: 600; }
 QTableWidget { background: #151822; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; }
 QHeaderView::section { background: #1B1F2C; color: #9CA3AF; border: none; padding: 6px; }
+QScrollArea { background: transparent; border: none; }
 QLabel#Toast { background: #1E293B; border: 1px solid rgba(96,165,250,0.4); border-radius: 8px; padding: 6px 12px; color: #BFDBFE; }
 )";
 
@@ -140,10 +142,10 @@ protected:
 };
 
 class LinToysQtWindow : public QWidget {
-    static constexpr int COLLAPSED_W = 320;
+    static constexpr int COLLAPSED_W = 330;
     static constexpr int COLLAPSED_H = 44;
-    static constexpr int EXPANDED_W = 920;
-    static constexpr int EXPANDED_H = 620;
+    static constexpr int EXPANDED_W = 960;
+    static constexpr int EXPANDED_H = 650;
 
     bool expanded_ = false;
     IslandBar *island_;
@@ -154,9 +156,10 @@ class LinToysQtWindow : public QWidget {
     QPropertyAnimation *anim_;
     QPushButton *navBtns_[6];
 
+    QLabel *scoreLbl_;
     QLabel *cpuVal_, *cpuSub_, *ramVal_, *ramSub_, *diskVal_, *diskSub_, *netVal_, *netSub_;
     QProgressBar *cpuBar_, *ramBar_, *diskBar_, *netBar_;
-    QLabel *specLbl_[6];
+    QLabel *specLbl_[7];
 
     QTableWidget *appsTable_;
     QLineEdit *appsSearch_;
@@ -165,6 +168,7 @@ class LinToysQtWindow : public QWidget {
 
     QTableWidget *svcTable_;
     QLineEdit *svcSearch_;
+    QCheckBox *svcOptOnly_;
     ServiceEntry services_[512];
     int svcCount_ = 0;
 
@@ -287,7 +291,7 @@ private:
     void notify(const char *msg) {
         toast_->setText(QString::fromUtf8(msg));
         toast_->setVisible(true);
-        toastTimer_->start(3500);
+        toastTimer_->start(4000);
     }
 
     void selectTab(int idx) {
@@ -326,8 +330,14 @@ private:
         auto *p = new QWidget();
         auto *lay = new QVBoxLayout(p);
         lay->setContentsMargins(18, 16, 18, 16);
-        lay->setSpacing(12);
-        lay->addWidget(makeHeader("Home", "Real-time Linux telemetry (C core + Qt6 frontend)"));
+        lay->setSpacing(10);
+
+        auto *top = new QHBoxLayout();
+        top->addWidget(makeHeader("Home", "Wintoys-style Linux dashboard, score & live telemetry"), 1);
+        scoreLbl_ = new QLabel("Health Score: 100/100");
+        scoreLbl_->setObjectName("CardTitle");
+        top->addWidget(scoreLbl_);
+        lay->addLayout(top);
 
         auto *grid = new QGridLayout();
         grid->setSpacing(10);
@@ -339,14 +349,24 @@ private:
 
         auto *spec = new QFrame(); spec->setObjectName("Card");
         auto *sg = new QGridLayout(spec);
-        const char *keys[6] = {"OS", "Kernel", "Desktop", "CPU", "Host / IP", "Uptime"};
-        for (int i = 0; i < 6; i++) {
+        const char *keys[7] = {"OS", "Kernel", "Desktop", "CPU", "GPU", "Host / IP", "Uptime"};
+        for (int i = 0; i < 7; i++) {
             auto *k = new QLabel(keys[i]); k->setObjectName("CardTitle");
             specLbl_[i] = new QLabel("—");
             sg->addWidget(k, i / 2, (i % 2) * 2);
             sg->addWidget(specLbl_[i], i / 2, (i % 2) * 2 + 1);
         }
         lay->addWidget(spec);
+
+        auto *act = new QHBoxLayout();
+        auto *dns = new QPushButton("Flush DNS"); dns->setObjectName("SecondaryBtn");
+        connect(dns, &QPushButton::clicked, this, [this]() { char m[128]; sysinfo_flush_dns(m, sizeof(m)); notify(m); });
+        auto *ram = new QPushButton("Drop RAM Caches"); ram->setObjectName("SecondaryBtn");
+        connect(ram, &QPushButton::clicked, this, [this]() { char m[128]; sysinfo_drop_ram_caches(m, sizeof(m)); notify(m); });
+        auto *upd = new QPushButton("Check Updates"); upd->setObjectName("PrimaryBtn");
+        connect(upd, &QPushButton::clicked, this, [this]() { char m[128]; sysinfo_check_updates(m, sizeof(m)); notify(m); });
+        act->addWidget(dns); act->addWidget(ram); act->addWidget(upd); act->addStretch();
+        lay->addLayout(act);
         lay->addStretch();
         return p;
     }
@@ -357,13 +377,14 @@ private:
         for (int i = 0; i < appsCount_; i++) {
             QString name = QString::fromUtf8(apps_[i].name);
             QString comment = QString::fromUtf8(apps_[i].comment);
-            if (!q.isEmpty() && !name.toLower().contains(q) && !comment.toLower().contains(q)) continue;
+            QString src = QString::fromUtf8(apps_[i].source);
+            if (!q.isEmpty() && !name.toLower().contains(q) && !comment.toLower().contains(q) && !src.toLower().contains(q)) continue;
             int r = appsTable_->rowCount();
             appsTable_->insertRow(r);
             auto *it = new QTableWidgetItem(name);
-            it->setData(Qt::UserRole, QString::fromUtf8(apps_[i].exec_cmd));
+            it->setData(Qt::UserRole, i);
             appsTable_->setItem(r, 0, it);
-            appsTable_->setItem(r, 1, new QTableWidgetItem(QString::fromUtf8(apps_[i].source)));
+            appsTable_->setItem(r, 1, new QTableWidgetItem(src));
             appsTable_->setItem(r, 2, new QTableWidgetItem(comment));
         }
     }
@@ -372,7 +393,7 @@ private:
         auto *p = new QWidget();
         auto *lay = new QVBoxLayout(p);
         lay->setContentsMargins(18, 16, 18, 16);
-        lay->addWidget(makeHeader("Apps", "Inspect and launch installed Linux applications"));
+        lay->addWidget(makeHeader("Apps", "Search, launch, and uninstall Linux applications"));
         auto *bar = new QHBoxLayout();
         appsSearch_ = new QLineEdit();
         appsSearch_->setPlaceholderText("Search installed apps...");
@@ -381,12 +402,22 @@ private:
         connect(run, &QPushButton::clicked, this, [this]() {
             int r = appsTable_->currentRow();
             if (r < 0) { notify("Select an app first."); return; }
-            QByteArray cmd = appsTable_->item(r, 0)->data(Qt::UserRole).toString().toUtf8();
-            char msg[128];
-            sysinfo_launch_app(cmd.constData(), msg, sizeof(msg));
+            int idx = appsTable_->item(r, 0)->data(Qt::UserRole).toInt();
+            char msg[128]; sysinfo_launch_app(apps_[idx].exec_cmd, msg, sizeof(msg)); notify(msg);
+        });
+        auto *rem = new QPushButton("Uninstall"); rem->setObjectName("DangerBtn");
+        connect(rem, &QPushButton::clicked, this, [this]() {
+            int r = appsTable_->currentRow();
+            if (r < 0) { notify("Select an app first."); return; }
+            int idx = appsTable_->item(r, 0)->data(Qt::UserRole).toInt();
+            char msg[160];
+            if (sysinfo_uninstall_app(&apps_[idx], msg, sizeof(msg))) {
+                appsCount_ = sysinfo_list_apps(apps_, 512);
+                renderApps();
+            }
             notify(msg);
         });
-        bar->addWidget(appsSearch_, 1); bar->addWidget(run);
+        bar->addWidget(appsSearch_, 1); bar->addWidget(run); bar->addWidget(rem);
         lay->addLayout(bar);
 
         appsTable_ = new QTableWidget(0, 3);
@@ -402,8 +433,10 @@ private:
 
     void renderServices() {
         QString q = svcSearch_->text().trimmed().toLower();
+        bool optOnly = svcOptOnly_->isChecked();
         svcTable_->setRowCount(0);
         for (int i = 0; i < svcCount_; i++) {
+            if (optOnly && !services_[i].is_optional) continue;
             QString u = QString::fromUtf8(services_[i].unit);
             QString d = QString::fromUtf8(services_[i].description);
             if (!q.isEmpty() && !u.toLower().contains(q) && !d.toLower().contains(q)) continue;
@@ -411,7 +444,7 @@ private:
             svcTable_->insertRow(r);
             svcTable_->setItem(r, 0, new QTableWidgetItem(u));
             svcTable_->setItem(r, 1, new QTableWidgetItem(QString::fromUtf8(services_[i].active)));
-            svcTable_->setItem(r, 2, new QTableWidgetItem(QString::fromUtf8(services_[i].sub)));
+            svcTable_->setItem(r, 2, new QTableWidgetItem(services_[i].is_optional ? "Optional" : "Core"));
             svcTable_->setItem(r, 3, new QTableWidgetItem(d));
         }
     }
@@ -420,22 +453,28 @@ private:
         auto *p = new QWidget();
         auto *lay = new QVBoxLayout(p);
         lay->setContentsMargins(18, 16, 18, 16);
-        lay->addWidget(makeHeader("Services", "Monitor and control systemd services"));
+        lay->addWidget(makeHeader("Services", "Monitor systemd services & filter optional background units"));
+        auto *bar = new QHBoxLayout();
         svcSearch_ = new QLineEdit();
         svcSearch_->setPlaceholderText("Filter systemd units...");
         connect(svcSearch_, &QLineEdit::textChanged, this, [this]() { renderServices(); });
-        lay->addWidget(svcSearch_);
+        svcOptOnly_ = new QCheckBox("Optional only");
+        connect(svcOptOnly_, &QCheckBox::toggled, this, [this]() { renderServices(); });
+        bar->addWidget(svcSearch_, 1); bar->addWidget(svcOptOnly_);
+        lay->addLayout(bar);
+
         svcTable_ = new QTableWidget(0, 4);
-        svcTable_->setHorizontalHeaderLabels({"Unit", "Active", "Sub", "Description"});
+        svcTable_->setHorizontalHeaderLabels({"Unit", "State", "Type", "Description"});
         svcTable_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
         svcTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
         svcTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
         lay->addWidget(svcTable_, 1);
 
         auto *act = new QHBoxLayout();
-        for (const auto &pair : std::initializer_list<std::pair<const char*, const char*>>{{"Start","start"},{"Restart","restart"},{"Stop","stop"}}) {
+        for (const auto &pair : std::initializer_list<std::pair<const char*, const char*>>{
+                 {"Start","start"},{"Restart","restart"},{"Stop","stop"},{"Enable Boot","enable"},{"Disable Boot","disable"}}) {
             auto *b = new QPushButton(pair.first);
-            b->setObjectName(std::strcmp(pair.second, "stop") == 0 ? "DangerBtn" : "PrimaryBtn");
+            b->setObjectName((std::strcmp(pair.second, "stop") == 0 || std::strcmp(pair.second, "disable") == 0) ? "DangerBtn" : "PrimaryBtn");
             connect(b, &QPushButton::clicked, this, [this, a = pair.second]() {
                 int r = svcTable_->currentRow();
                 if (r < 0) { notify("Select a service first."); return; }
@@ -455,14 +494,15 @@ private:
     }
 
     QWidget *buildBoost() {
+        auto *scroll = new QScrollArea(); scroll->setWidgetResizable(true);
         auto *p = new QWidget();
         auto *lay = new QVBoxLayout(p);
         lay->setContentsMargins(18, 16, 18, 16);
-        lay->addWidget(makeHeader("Boost", "Power profiles and kernel swappiness"));
+        lay->addWidget(makeHeader("Boost", "Ultimate Performance, CPU governor, Gaming Mode & VM tuning"));
 
         auto *pwr = new QFrame(); pwr->setObjectName("Card");
         auto *pl = new QHBoxLayout(pwr);
-        auto *t = new QLabel("Power Profile"); t->setObjectName("CardTitle");
+        auto *t = new QLabel("Power Plan"); t->setObjectName("CardTitle");
         pl->addWidget(t); pl->addStretch();
         for (const char *prof : {"power-saver", "balanced", "performance"}) {
             auto *b = new QPushButton(prof); b->setObjectName("SecondaryBtn");
@@ -473,8 +513,23 @@ private:
         }
         lay->addWidget(pwr);
 
-        auto *sw = new QFrame(); sw->setObjectName("Card");
-        auto *sl = new QVBoxLayout(sw);
+        auto *gov = new QFrame(); gov->setObjectName("Card");
+        auto *gl = new QHBoxLayout(gov);
+        char cgov[64]; sysinfo_get_cpu_governor(cgov, sizeof(cgov));
+        auto *gt = new QLabel(QString("CPU Governor (%1) · GameMode: %2").arg(cgov, sysinfo_gamemode_available() ? "Installed" : "None"));
+        gt->setObjectName("CardTitle");
+        gl->addWidget(gt); gl->addStretch();
+        for (const char *g : {"powersave", "schedutil", "performance"}) {
+            auto *b = new QPushButton(g); b->setObjectName("SecondaryBtn");
+            connect(b, &QPushButton::clicked, this, [this, g]() {
+                char msg[128]; sysinfo_set_cpu_governor(g, msg, sizeof(msg)); notify(msg);
+            });
+            gl->addWidget(b);
+        }
+        lay->addWidget(gov);
+
+        auto *vm = new QFrame(); vm->setObjectName("Card");
+        auto *vl = new QVBoxLayout(vm);
         int cur = sysinfo_get_swappiness();
         auto *lbl = new QLabel(QString("Kernel Swappiness: %1").arg(cur)); lbl->setObjectName("CardTitle");
         auto *row = new QHBoxLayout();
@@ -485,10 +540,23 @@ private:
             char msg[128]; sysinfo_set_swappiness(slider->value(), msg, sizeof(msg)); notify(msg);
         });
         row->addWidget(slider, 1); row->addWidget(apply);
-        sl->addWidget(lbl); sl->addLayout(row);
-        lay->addWidget(sw);
+
+        int vfs = sysinfo_get_vfs_cache_pressure();
+        auto *vlbl = new QLabel(QString("VFS Cache Pressure: %1").arg(vfs)); vlbl->setObjectName("CardTitle");
+        auto *vrow = new QHBoxLayout();
+        auto *vsl = new QSlider(Qt::Horizontal); vsl->setRange(10, 200); vsl->setValue(vfs);
+        connect(vsl, &QSlider::valueChanged, this, [vlbl](int v) { vlbl->setText(QString("VFS Cache Pressure: %1").arg(v)); });
+        auto *vapp = new QPushButton("Apply"); vapp->setObjectName("PrimaryBtn");
+        connect(vapp, &QPushButton::clicked, this, [this, vsl]() {
+            char msg[128]; sysinfo_set_vfs_cache_pressure(vsl->value(), msg, sizeof(msg)); notify(msg);
+        });
+        vrow->addWidget(vsl, 1); vrow->addWidget(vapp);
+
+        vl->addWidget(lbl); vl->addLayout(row); vl->addWidget(vlbl); vl->addLayout(vrow);
+        lay->addWidget(vm);
         lay->addStretch();
-        return p;
+        scroll->setWidget(p);
+        return scroll;
     }
 
     void refreshHealth() {
@@ -502,10 +570,11 @@ private:
     }
 
     QWidget *buildHealth() {
+        auto *scroll = new QScrollArea(); scroll->setWidgetResizable(true);
         auto *p = new QWidget();
         auto *lay = new QVBoxLayout(p);
         lay->setContentsMargins(18, 16, 18, 16);
-        lay->addWidget(makeHeader("Health", "Clean caches and inspect system health"));
+        lay->addWidget(makeHeader("Health", "Junk cleaner, SSD TRIM, Package Integrity (SFC) & Repair"));
 
         auto addClean = [&](const char *title, const char *btnTxt, const char *dir, QLabel **lbl) {
             auto *c = new QFrame(); c->setObjectName("Card");
@@ -524,6 +593,26 @@ private:
         addClean("User Trash", "Empty Trash", trashDir_, &trashLbl_);
         addClean("Thumbnail Cache", "Clear Thumbnails", thumbDir_, &thumbLbl_);
 
+        auto *rep = new QFrame(); rep->setObjectName("Card");
+        auto *rg = new QGridLayout(rep);
+        struct Tool { const char *lbl; bool (*fn)(char *, size_t); const char *obj; };
+        Tool tools[6] = {
+            {"Verify Packages (SFC)", sysinfo_check_pkg_integrity, "PrimaryBtn"},
+            {"Optimize SSD (TRIM)", sysinfo_run_fstrim, "PrimaryBtn"},
+            {"Vacuum Journal Logs", sysinfo_vacuum_journal, "SecondaryBtn"},
+            {"Clean Package Cache", sysinfo_clean_pkg_cache, "SecondaryBtn"},
+            {"Rebuild Icon Cache", sysinfo_rebuild_icon_cache, "SecondaryBtn"},
+            {"Check System Updates", sysinfo_check_updates, "SecondaryBtn"},
+        };
+        for (int i = 0; i < 6; i++) {
+            auto *b = new QPushButton(tools[i].lbl); b->setObjectName(tools[i].obj);
+            connect(b, &QPushButton::clicked, this, [this, fn = tools[i].fn]() {
+                char msg[160]; fn(msg, sizeof(msg)); notify(msg);
+            });
+            rg->addWidget(b, i / 2, i % 2);
+        }
+        lay->addWidget(rep);
+
         auto *diag = new QFrame(); diag->setObjectName("Card");
         auto *dl = new QHBoxLayout(diag);
         failedLbl_ = new QLabel("..."); failedLbl_->setObjectName("CardTitle");
@@ -535,14 +624,16 @@ private:
         lay->addWidget(diag);
         lay->addStretch();
         refreshHealth();
-        return p;
+        scroll->setWidget(p);
+        return scroll;
     }
 
     QWidget *buildTweaks() {
+        auto *scroll = new QScrollArea(); scroll->setWidgetResizable(true);
         auto *p = new QWidget();
         auto *lay = new QVBoxLayout(p);
         lay->setContentsMargins(18, 16, 18, 16);
-        lay->addWidget(makeHeader("Tweaks", "Desktop appearance, privacy, and firewall"));
+        lay->addWidget(makeHeader("Tweaks", "Desktop personalization, privacy, telemetry & configuration profiles"));
 
         auto *c = new QFrame(); c->setObjectName("Card");
         auto *cl = new QVBoxLayout(c);
@@ -558,8 +649,22 @@ private:
         addTweak("Enable Dark Mode", "org.gnome.desktop.interface", "color-scheme", "'prefer-dark'", "'default'");
         addTweak("Show seconds in top bar clock", "org.gnome.desktop.interface", "clock-show-seconds", "true", "false");
         addTweak("Enable desktop animations", "org.gnome.desktop.interface", "enable-animations", "true", "false");
-        addTweak("Remember recent files", "org.gnome.desktop.privacy", "remember-recent-files", "true", "false");
+        addTweak("Enable Hot Corners", "org.gnome.desktop.interface", "enable-hot-corners", "true", "false");
+        addTweak("Flat Mouse Acceleration (Gaming)", "org.gnome.desktop.peripherals.mouse", "accel-profile", "'flat'", "'default'");
+        addTweak("Show Hidden Files in File Manager", "org.gtk.Settings.FileChooser", "show-hidden", "true", "false");
+        addTweak("Remember recent files (Privacy)", "org.gnome.desktop.privacy", "remember-recent-files", "true", "false");
+        addTweak("Send technical crash telemetry", "org.gnome.desktop.privacy", "report-technical-problems", "true", "false");
         lay->addWidget(c);
+
+        auto *prof = new QFrame(); prof->setObjectName("Card");
+        auto *pl = new QHBoxLayout(prof);
+        auto *pt = new QLabel("Configuration Profile"); pt->setObjectName("CardTitle");
+        auto *eb = new QPushButton("Export Profile"); eb->setObjectName("PrimaryBtn");
+        connect(eb, &QPushButton::clicked, this, [this]() { char m[128]; sysinfo_export_profile(m, sizeof(m)); notify(m); });
+        auto *ib = new QPushButton("Restore Profile"); ib->setObjectName("SecondaryBtn");
+        connect(ib, &QPushButton::clicked, this, [this]() { char m[128]; sysinfo_import_profile(m, sizeof(m)); notify(m); });
+        pl->addWidget(pt, 1); pl->addWidget(eb); pl->addWidget(ib);
+        lay->addWidget(prof);
 
         auto *fwCard = new QFrame(); fwCard->setObjectName("Card");
         auto *fl = new QVBoxLayout(fwCard);
@@ -569,13 +674,15 @@ private:
         fl->addWidget(ft); fl->addWidget(fv);
         lay->addWidget(fwCard);
         lay->addStretch();
-        return p;
+        scroll->setWidget(p);
+        return scroll;
     }
 
     void refreshStats() {
         SystemStats st;
         sysinfo_snapshot(&st);
         island_->telemetry->setText(QString("CPU %1% · RAM %2%").arg(int(st.cpu_percent)).arg(int(st.ram_percent)));
+        scoreLbl_->setText(QString("Health Score: %1/100").arg(st.health_score));
         cpuVal_->setText(QString("%1%").arg(int(st.cpu_percent)));
         cpuBar_->setValue(int(st.cpu_percent));
         cpuSub_->setText(st.has_temp ? QString("%1 threads · %2°C").arg(st.cpu_cores).arg(st.cpu_temp_c, 0, 'f', 1)
@@ -593,9 +700,10 @@ private:
         specLbl_[0]->setText(st.os_name);
         specLbl_[1]->setText(st.kernel);
         specLbl_[2]->setText(st.desktop_env);
-        specLbl_[3]->setText(QString::fromUtf8(st.cpu_model).left(42));
-        specLbl_[4]->setText(QString("%1 (%2)").arg(st.hostname, st.ip_address));
-        specLbl_[5]->setText(st.uptime_str);
+        specLbl_[3]->setText(QString::fromUtf8(st.cpu_model).left(38));
+        specLbl_[4]->setText(QString::fromUtf8(st.gpu_model).left(38));
+        specLbl_[5]->setText(QString("%1 (%2)").arg(st.hostname, st.ip_address));
+        specLbl_[6]->setText(st.uptime_str);
     }
 };
 
@@ -603,7 +711,7 @@ int main(int argc, char **argv) {
     bool startExpanded = false;
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--version") == 0) {
-            std::printf("LinToys Qt 1.0.0 (C Core + Qt6 Widgets)\n");
+            std::printf("LinToys Qt 1.1.0 (C Core + Qt6 Widgets)\n");
             return 0;
         }
         if (std::strcmp(argv[i], "--expanded") == 0) startExpanded = true;
