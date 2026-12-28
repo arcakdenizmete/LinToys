@@ -114,6 +114,20 @@ void sysinfo_firewall_status(char *out, size_t out_len);
 bool sysinfo_export_profile(char *msg, size_t msg_len);
 bool sysinfo_import_profile(char *msg, size_t msg_len);
 
+/* File Editor */
+char *sysinfo_read_file(const char *path, char *msg, size_t msg_len);
+bool sysinfo_write_file(const char *path, const char *content, char *msg, size_t msg_len);
+
+/* Audio / Volume */
+int sysinfo_get_volume(void);
+bool sysinfo_set_volume(int percent, char *msg, size_t msg_len);
+bool sysinfo_adjust_volume(int delta, char *msg, size_t msg_len);
+bool sysinfo_toggle_mute(char *msg, size_t msg_len);
+
+/* YouTube Client Emulation (Video & Audio-only) */
+bool sysinfo_youtube_play(const char *url, const char *client_type, bool audio_only, char *msg, size_t msg_len);
+void sysinfo_youtube_stop(char *msg, size_t msg_len);
+
 #ifdef __cplusplus
 }
 #endif
