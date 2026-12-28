@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LinToys
+Comment=Linux counterpart to Wintoys with a top Dynamic Island menu
+Exec=lintoys
+Terminal=false
+Categories=System;Utility;
+Keywords=wintoys;system;tweaks;monitor;dynamic-island;

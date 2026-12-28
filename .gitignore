@@ -1,0 +1,6 @@
+lintoys
+lintoys-qt
+*.o
+src/*.o
+*.d
+.DS_Store
